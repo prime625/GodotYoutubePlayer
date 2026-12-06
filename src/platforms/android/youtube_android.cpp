@@ -195,4 +195,19 @@ void youtube_android_eval_javascript(const Variant &java_wrapper, const Variant 
 #endif
 }
 
+String youtube_android_drain_diagnostics(const Variant &java_wrapper) {
+#ifdef ANDROID_ENABLED
+    Object *wrapper = as_object(java_wrapper);
+    String error;
+    Object *bridge = get_bridge(wrapper, error);
+    if (!bridge) return error.is_empty() ? String() : String("Java diagnostics bridge error: ") + error;
+    Variant result = bridge->call("drainDiagnostics");
+    error = java_exception(wrapper);
+    if (!error.is_empty()) return String("Java diagnostics polling failed: ") + error;
+    return result.stringify();
+#else
+    return String();
+#endif
+}
+
 } // namespace godot
