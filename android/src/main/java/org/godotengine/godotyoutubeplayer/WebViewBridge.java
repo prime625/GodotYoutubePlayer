@@ -66,12 +66,18 @@ public final class WebViewBridge {
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(true);
+        // Godot's custom Play button calls the IFrame API through JavaScript.
+        // That call is not a native WebView touch event, so requiring a WebView
+        // gesture can leave media playback silent or blocked.
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         view.setBackgroundColor(0xFF000000);
+        // Keep WebView composited as a hardware-accelerated view above Godot's
+        // render view. This is particularly important for embedded video.
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
 
@@ -130,7 +136,10 @@ public final class WebViewBridge {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1);
         ((ViewGroup) decor).addView(view, params);
         view.setVisibility(View.VISIBLE);
-        report(Log.INFO, "WebView attached to activity decor view");
+        view.bringToFront();
+        if (Build.VERSION.SDK_INT >= 21) view.setElevation(10000.0f);
+        report(Log.INFO, "WebView attached to activity decor view; hardwareAccelerated="
+                + view.isHardwareAccelerated() + ", decor=" + decor.getWidth() + "x" + decor.getHeight());
         return view;
     }
 
@@ -143,8 +152,10 @@ public final class WebViewBridge {
         view.setX(x);
         view.setY(y);
         view.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) view.bringToFront();
         report(Log.DEBUG, "WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
-                + " visible=" + visible);
+                + " visible=" + visible + " actual=" + view.getWidth() + "x" + view.getHeight()
+                + " hardwareAccelerated=" + view.isHardwareAccelerated());
     }
 
     public static void remove(Activity activity, WebView view) {
