@@ -16,5 +16,6 @@ void youtube_android_set_rect(const Rect2 &p_rect, const Vector2 &p_viewport_siz
 String youtube_android_make_embed_html(const String &p_video_id);
 void youtube_android_load_html(const Variant &p_java_wrapper, const Variant &p_web_view, const String &p_html);
 void youtube_android_eval_javascript(const Variant &p_java_wrapper, const Variant &p_web_view, const String &p_script);
+String youtube_android_drain_diagnostics(const Variant &p_java_wrapper);
 }
 #endif
