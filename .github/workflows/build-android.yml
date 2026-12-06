@@ -79,6 +79,11 @@ jobs:
           mkdir -p package/addons/youtube_player
           cp addons/youtube_player/youtube_player.gdextension package/addons/youtube_player/
           cp -r demo package/demo
+          # Source-only Java bridge: copied into the host app's custom Android
+          # build template by the integrator. This is not compiled or packaged
+          # as an AAR.
+          mkdir -p package/android
+          cp -r android/src package/android/
           mkdir -p package/demo/addons
           cp -r package/addons/youtube_player package/demo/addons/
       - uses: actions/upload-artifact@v4
