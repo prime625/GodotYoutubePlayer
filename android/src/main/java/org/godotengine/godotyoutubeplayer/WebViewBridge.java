@@ -24,7 +24,28 @@ import android.widget.FrameLayout;
  */
 public final class WebViewBridge {
     private static final String TAG = "GodotYouTubePlayer";
+    private static final StringBuilder DIAGNOSTICS = new StringBuilder();
+    private static final int MAX_DIAGNOSTIC_CHARS = 24000;
     private static boolean dataDirectoryConfigured = false;
+
+    private static void report(int priority, String message) {
+        Log.println(priority, TAG, message);
+        synchronized (DIAGNOSTICS) {
+            DIAGNOSTICS.append(message).append('\n');
+            if (DIAGNOSTICS.length() > MAX_DIAGNOSTIC_CHARS) {
+                DIAGNOSTICS.delete(0, DIAGNOSTICS.length() - MAX_DIAGNOSTIC_CHARS);
+            }
+        }
+    }
+
+    /** Called by the GDExtension to forward queued Java diagnostics to GDScript. */
+    public static String drainDiagnostics() {
+        synchronized (DIAGNOSTICS) {
+            String result = DIAGNOSTICS.toString();
+            DIAGNOSTICS.setLength(0);
+            return result;
+        }
+    }
 
     private WebViewBridge() {}
 
@@ -40,7 +61,7 @@ public final class WebViewBridge {
             }
         }
 
-        Log.i(TAG, "Creating WebView. SDK=" + Build.VERSION.SDK_INT + ", pid=" + Process.myPid());
+        report(Log.INFO, "Creating WebView. SDK=" + Build.VERSION.SDK_INT + ", pid=" + Process.myPid());
         WebView view = new WebView(activity);
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -57,21 +78,21 @@ public final class WebViewBridge {
         view.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView webView, String url, android.graphics.Bitmap favicon) {
-                Log.i(TAG, "Page started: " + url);
+                report(Log.INFO, "Page started: " + url);
             }
 
             @Override
             public void onPageFinished(WebView webView, String url) {
-                Log.i(TAG, "Page finished: " + url);
+                report(Log.INFO, "Page finished: " + url);
             }
 
             @Override
             public void onReceivedError(WebView webView, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
-                    Log.e(TAG, "Main-frame load error: " + request.getUrl() + " code=" + error.getErrorCode()
+                    report(Log.ERROR, "Main-frame load error: " + request.getUrl() + " code=" + error.getErrorCode()
                             + " description=" + error.getDescription());
                 } else if (request != null) {
-                    Log.w(TAG, "Resource load error: " + request.getUrl() + " code=" + error.getErrorCode()
+                    report(Log.WARN, "Resource load error: " + request.getUrl() + " code=" + error.getErrorCode()
                             + " description=" + error.getDescription());
                 }
             }
@@ -79,12 +100,12 @@ public final class WebViewBridge {
             @Override
             public void onReceivedHttpError(WebView webView, WebResourceRequest request,
                                             android.webkit.WebResourceResponse response) {
-                Log.e(TAG, "HTTP " + response.getStatusCode() + " for " + request.getUrl());
+                report(Log.ERROR, "HTTP " + response.getStatusCode() + " for " + request.getUrl());
             }
 
             @Override
             public void onReceivedSslError(WebView webView, SslErrorHandler handler, SslError error) {
-                Log.e(TAG, "SSL error: " + error);
+                report(Log.ERROR, "SSL error: " + error);
                 // Never bypass certificate validation.
                 handler.cancel();
             }
@@ -95,8 +116,8 @@ public final class WebViewBridge {
             public boolean onConsoleMessage(ConsoleMessage message) {
                 String line = "JS " + message.messageLevel() + ": " + message.message()
                         + " (" + message.sourceId() + ":" + message.lineNumber() + ")";
-                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e(TAG, line);
-                else Log.i(TAG, line);
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) report(Log.ERROR, line);
+                else report(Log.INFO, line);
                 return true;
             }
         });
@@ -109,7 +130,7 @@ public final class WebViewBridge {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1);
         ((ViewGroup) decor).addView(view, params);
         view.setVisibility(View.VISIBLE);
-        Log.i(TAG, "WebView attached to activity decor view");
+        report(Log.INFO, "WebView attached to activity decor view");
         return view;
     }
 
@@ -122,13 +143,13 @@ public final class WebViewBridge {
         view.setX(x);
         view.setY(y);
         view.setVisibility(visible ? View.VISIBLE : View.GONE);
-        Log.d(TAG, "WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
+        report(Log.DEBUG, "WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
                 + " visible=" + visible);
     }
 
     public static void remove(Activity activity, WebView view) {
         if (view == null) return;
-        Log.i(TAG, "Removing WebView");
+        report(Log.INFO, "Removing WebView");
         ViewParentRemoval.removeFromParent(view);
         view.stopLoading();
         view.loadUrl("about:blank");
@@ -141,7 +162,7 @@ public final class WebViewBridge {
         String appOrigin = "https://" + view.getContext().getPackageName();
         String appBaseUrl = appOrigin + "/";
         String preparedHtml = html == null ? "" : html.replace("__GYP_APP_ORIGIN__", appOrigin);
-        Log.i(TAG, "Loading HTML into WebView; chars=" + preparedHtml.length()
+        report(Log.INFO, "Loading HTML into WebView; chars=" + preparedHtml.length()
                 + ", appOrigin=" + appOrigin);
         // YouTube requires embedded-player requests to identify the host app.
         // loadDataWithBaseURL supplies the HTTP Referer for the local HTML page.
