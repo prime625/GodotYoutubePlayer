@@ -158,13 +158,14 @@ void youtube_android_set_rect(const Rect2 &r, const Vector2 &vp_size, const Vari
 String youtube_android_make_embed_html(const String &video_id) {
     String safe_id = video_id.replace("&", "").replace("\"", "").replace("'", "").replace("<", "").replace(">", "");
     return String("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>") +
+        "<meta name='referrer' content='strict-origin-when-cross-origin'>" +
         "<style>html,body,#player{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}</style></head><body>" +
         "<div id='player'></div><script>" +
-        "console.log('GYP: embed document loaded; video=" + safe_id + "');" +
+        "console.log('GYP: embed document loaded; href='+window.location.href+'; referrer='+document.referrer+'; video=" + safe_id + "');" +
         "window.onerror=function(message,source,line,column,error){console.error('GYP JS error: '+message+' at '+source+':'+line+':'+column);};" +
         "var ytPlayer;function onYouTubeIframeAPIReady(){console.log('GYP: YouTube iframe API ready');" +
         "ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'" + safe_id +
-        "',playerVars:{playsinline:1,controls:1,rel:0,fs:0,enablejsapi:1},events:{" +
+        "',playerVars:{playsinline:1,controls:1,rel:0,fs:0,enablejsapi:1,origin:'__GYP_APP_ORIGIN__',widget_referrer:'__GYP_APP_ORIGIN__'},events:{" +
         "onReady:function(){console.log('GYP: YouTube player ready');}," +
         "onStateChange:function(e){console.log('GYP: player state='+e.data);}," +
         "onError:function(e){console.error('GYP: YouTube player error='+e.data);}" +
@@ -192,38 +193,6 @@ void youtube_android_eval_javascript(const Variant &java_wrapper, const Variant 
     if (!bridge || !as_object(web_view)) return;
     bridge->call("evaluate", web_view, script);
     clear_exception(wrapper);
-#endif
-}
-
-String youtube_android_drain_diagnostics(const Variant &java_wrapper) {
-#ifdef ANDROID_ENABLED
-    // A Java void/null result must never be stringified: Variant::stringify()
-    // turns NIL into the literal text "<null>", which was then emitted to the
-    // Status label every polling interval. Treat NIL as no message and report
-    // the condition only once so a bridge/version mismatch cannot spam UI.
-    static bool null_result_reported = false;
-
-    Object *wrapper = as_object(java_wrapper);
-    String error;
-    Object *bridge = get_bridge(wrapper, error);
-    if (!bridge) return error.is_empty() ? String() : String("Java diagnostics bridge error: ") + error;
-
-    Variant result = bridge->call("drainDiagnostics");
-    error = java_exception(wrapper);
-    if (!error.is_empty()) return String("Java diagnostics polling failed: ") + error;
-
-    if (result.get_type() == Variant::NIL) {
-        if (!null_result_reported) {
-            null_result_reported = true;
-            return "Java diagnostics returned null. Check that the updated WebViewBridge.java is compiled into this APK.";
-        }
-        return String();
-    }
-
-    if (result.get_type() == Variant::STRING) return (String)result;
-    return result.stringify();
-#else
-    return String();
 #endif
 }
 
