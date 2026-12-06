@@ -36,22 +36,31 @@ void YouTubePlayer::_bind_methods() {
     ADD_SIGNAL(MethodInfo("player_created"));
     ADD_SIGNAL(MethodInfo("video_requested", PropertyInfo(Variant::STRING, "video_id")));
     ADD_SIGNAL(MethodInfo("player_error", PropertyInfo(Variant::STRING, "message")));
+    ADD_SIGNAL(MethodInfo("debug_message", PropertyInfo(Variant::STRING, "message")));
 }
 
 void YouTubePlayer::_notification(int p_what) {
-#ifdef ANDROID_ENABLED
     if (p_what == NOTIFICATION_READY) {
+        _debug("YouTubePlayer: node is ready.");
+#ifdef ANDROID_ENABLED
+        _debug("Platform: Android. Checking AndroidRuntime and JavaClassWrapper...");
         if (!is_available()) {
-            call_deferred("emit_signal", StringName("player_error"), String("AndroidRuntime / JavaClassWrapper is unavailable. Run this in an Android export."));
+            const String message = "Android bridge unavailable: AndroidRuntime / JavaClassWrapper singleton missing. The Java WebView cannot run in this editor session unless its Android build includes the bridge.";
+            _debug(message);
+            call_deferred("emit_signal", StringName("player_error"), message);
             return;
         }
+        _debug("Android singletons found. Requesting WebView creation on UI thread...");
         _dispatch_to_ui("_android_create_view");
-    } else if (p_what == NOTIFICATION_PREDELETE) {
-        if (created) {
-            _dispatch_to_ui("_android_remove_view");
-        }
-    }
+#else
+        _debug("Platform: non-Android. Native Android WebView is unavailable in this run.");
+        _debug("This is expected when running the project on desktop/editor without an Android export.");
 #endif
+    } else if (p_what == NOTIFICATION_PREDELETE) {
+#ifdef ANDROID_ENABLED
+        if (created) _dispatch_to_ui("_android_remove_view");
+#endif
+    }
 }
 
 void YouTubePlayer::_process(double) {
@@ -64,6 +73,7 @@ void YouTubePlayer::_process(double) {
             args.push_back(current);
             args.push_back(get_viewport()->get_visible_rect().size);
             args.push_back(requested_visible);
+            _debug("WebView layout changed: x=" + String::num(current.position.x) + " y=" + String::num(current.position.y) + " width=" + String::num(current.size.x) + " height=" + String::num(current.size.y));
             _dispatch_to_ui("_android_sync_rect", args);
         }
     }
@@ -78,21 +88,28 @@ bool YouTubePlayer::is_available() const {
 #endif
 }
 
+void YouTubePlayer::_debug(const String &p_message) {
+    // Defer so a parent scene can connect in its _ready() before the first
+    // child READY notification reaches the visible diagnostic Label.
+    call_deferred("emit_signal", StringName("debug_message"), p_message);
+}
+
 void YouTubePlayer::_dispatch_to_ui(const StringName &p_method, const Array &p_args) {
 #ifdef ANDROID_ENABLED
     if (android_runtime.get_type() == Variant::NIL) {
         Engine *engine = Engine::get_singleton();
-        if (!engine->has_singleton("AndroidRuntime")) return;
+        if (!engine->has_singleton("AndroidRuntime")) { _debug("AndroidRuntime singleton is missing; cannot dispatch the requested Android operation."); return; }
         android_runtime = engine->get_singleton("AndroidRuntime");
     }
     Object *runtime = android_runtime;
-    if (!runtime) return;
+    if (!runtime) { _debug("AndroidRuntime object is null; cannot dispatch the requested Android operation."); return; }
     Callable callback(this, p_method);
     for (int i = 0; i < p_args.size(); i++) callback = callback.bind(p_args[i]);
     Variant runnable = runtime->call("createRunnableFromGodotCallable", callback);
     if (activity.get_type() == Variant::NIL) activity = runtime->call("getActivity");
     Object *act = activity;
-    if (act && runnable.get_type() == Variant::OBJECT) act->call("runOnUiThread", runnable);
+    if (act && runnable.get_type() == Variant::OBJECT) { act->call("runOnUiThread", runnable); }
+    else { _debug("Could not schedule the requested Android operation on the UI thread."); }
 #endif
 }
 
@@ -138,10 +155,13 @@ void YouTubePlayer::_android_create_view() {
     if (created) return;
     Dictionary result = youtube_android_create_webview(this, activity, java_wrapper, decor_view, web_view, frame_layout_params);
     if (!bool(result.get("ok", false))) {
-        call_deferred("emit_signal", StringName("player_error"), String(result.get("error", "Could not create Android WebView.")));
+        String error = String(result.get("error", "Could not create Android WebView."));
+        _debug("WebView creation failed: " + error);
+        call_deferred("emit_signal", StringName("player_error"), error);
         return;
     }
     created = true;
+    _debug("Native WebView created and attached. Waiting for layout synchronization...");
     last_rect = Rect2(-1, -1, -1, -1);
     if (!video_id.is_empty()) _android_load_video(video_id);
     call_deferred("emit_signal", StringName("player_created"));
@@ -164,8 +184,10 @@ void YouTubePlayer::_android_sync_rect(const Rect2 &p_rect, const Vector2 &p_vie
 
 void YouTubePlayer::_android_load_video(const String &p_video_id) {
 #ifdef ANDROID_ENABLED
+    _debug("Preparing YouTube embed HTML for video " + p_video_id + "...");
     String html = youtube_android_make_embed_html(p_video_id);
     youtube_android_load_html(java_wrapper, web_view, html);
+    _debug("HTML load request sent to WebView. Waiting for page and YouTube API...");
 #endif
 }
 
