@@ -3,18 +3,27 @@ package org.godotengine.godotyoutubeplayer;
 import android.app.Activity;
 import android.os.Build;
 import android.os.Process;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
+import android.webkit.SslErrorHandler;
+import android.net.http.SslError;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 /**
- * Small source-level Android bridge for GodotYouTubePlayer.
- * This Java file is compiled directly into the host APK's source set; it is NOT
- * packaged as an Android library/AAR.
+ * Source-level Android bridge. Compiled directly into the host APK; no AAR.
+ * Diagnostic build: WebView navigation, HTTP, SSL and JavaScript-console
+ * messages are written to Logcat with the GodotYouTubePlayer tag.
  */
 public final class WebViewBridge {
+    private static final String TAG = "GodotYouTubePlayer";
     private static boolean dataDirectoryConfigured = false;
 
     private WebViewBridge() {}
@@ -22,7 +31,6 @@ public final class WebViewBridge {
     public static WebView create(Activity activity) {
         if (activity == null) throw new IllegalArgumentException("Activity is null");
 
-        // Must run before the first WebView is instantiated in this process.
         if (Build.VERSION.SDK_INT >= 28 && !dataDirectoryConfigured) {
             synchronized (WebViewBridge.class) {
                 if (!dataDirectoryConfigured) {
@@ -32,6 +40,7 @@ public final class WebViewBridge {
             }
         }
 
+        Log.i(TAG, "Creating WebView. SDK=" + Build.VERSION.SDK_INT + ", pid=" + Process.myPid());
         WebView view = new WebView(activity);
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -39,9 +48,58 @@ public final class WebViewBridge {
         settings.setMediaPlaybackRequiresUserGesture(true);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
         view.setBackgroundColor(0xFF000000);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
+
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView webView, String url, android.graphics.Bitmap favicon) {
+                Log.i(TAG, "Page started: " + url);
+            }
+
+            @Override
+            public void onPageFinished(WebView webView, String url) {
+                Log.i(TAG, "Page finished: " + url);
+            }
+
+            @Override
+            public void onReceivedError(WebView webView, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    Log.e(TAG, "Main-frame load error: " + request.getUrl() + " code=" + error.getErrorCode()
+                            + " description=" + error.getDescription());
+                } else if (request != null) {
+                    Log.w(TAG, "Resource load error: " + request.getUrl() + " code=" + error.getErrorCode()
+                            + " description=" + error.getDescription());
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView webView, WebResourceRequest request,
+                                            android.webkit.WebResourceResponse response) {
+                Log.e(TAG, "HTTP " + response.getStatusCode() + " for " + request.getUrl());
+            }
+
+            @Override
+            public void onReceivedSslError(WebView webView, SslErrorHandler handler, SslError error) {
+                Log.e(TAG, "SSL error: " + error);
+                // Never bypass certificate validation.
+                handler.cancel();
+            }
+        });
+
+        view.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage message) {
+                String line = "JS " + message.messageLevel() + ": " + message.message()
+                        + " (" + message.sourceId() + ":" + message.lineNumber() + ")";
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e(TAG, line);
+                else Log.i(TAG, line);
+                return true;
+            }
+        });
 
         View decor = activity.getWindow().getDecorView();
         if (!(decor instanceof ViewGroup)) {
@@ -51,6 +109,7 @@ public final class WebViewBridge {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1);
         ((ViewGroup) decor).addView(view, params);
         view.setVisibility(View.VISIBLE);
+        Log.i(TAG, "WebView attached to activity decor view");
         return view;
     }
 
@@ -63,10 +122,13 @@ public final class WebViewBridge {
         view.setX(x);
         view.setY(y);
         view.setVisibility(visible ? View.VISIBLE : View.GONE);
+        Log.d(TAG, "WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
+                + " visible=" + visible);
     }
 
     public static void remove(Activity activity, WebView view) {
         if (view == null) return;
+        Log.i(TAG, "Removing WebView");
         ViewParentRemoval.removeFromParent(view);
         view.stopLoading();
         view.loadUrl("about:blank");
@@ -76,6 +138,7 @@ public final class WebViewBridge {
 
     public static void loadHtml(WebView view, String html) {
         if (view == null) return;
+        Log.i(TAG, "Loading HTML into WebView; chars=" + (html == null ? 0 : html.length()));
         view.loadDataWithBaseURL("https://www.youtube.com", html,
                 "text/html", "UTF-8", null);
     }
