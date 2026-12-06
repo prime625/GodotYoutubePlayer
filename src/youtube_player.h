@@ -33,6 +33,7 @@ private:
     void _android_eval_javascript(const String &p_script);
     bool requested_visible = true;
     void _dispatch_to_ui(const StringName &p_method, const Array &p_args = Array());
+    void _debug(const String &p_message);
 
 protected:
     static void _bind_methods();
