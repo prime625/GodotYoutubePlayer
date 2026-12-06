@@ -47,19 +47,43 @@ Dictionary youtube_android_create_webview(Control *, Variant &activity, Variant 
     Object *act = as_object(activity);
     if (!err.is_empty() || !act) { out["error"] = "Could not obtain Android Activity. " + err; return out; }
 
-    Variant webview_class_v = wrapper->call("wrap", String("android.webkit.WebView"));
-    clear_exception(wrapper);
-    Object *webview_class = as_object(webview_class_v);
-    if (!webview_class) { out["error"] = "Could not wrap android.webkit.WebView."; return out; }
-
-    // Godot Android Editor can run the game in a separate process. Both processes
-    // otherwise try to use WebView's default data directory, which Android forbids.
-    // Set a dedicated directory for the game process BEFORE constructing any WebView.
-    // This API is available from Android 9 (API 28).
-    webview_class->call("setDataDirectorySuffix", String("godot_youtube_player"));
+    // WebView data directories are process-exclusive. A fixed suffix is NOT
+    // sufficient: the Godot Android Editor and its :GodotGame process can both
+    // load this extension, so each process must receive a different suffix.
+    // Obtain the PID without touching android.webkit, then set the suffix before
+    // constructing a WebView or calling any WebView instance methods.
+    Variant process_class_v = wrapper->call("wrap", String("android.os.Process"));
+    err = java_exception(wrapper);
+    Object *process_class = as_object(process_class_v);
+    if (!err.is_empty() || !process_class) {
+        out["error"] = "Could not access android.os.Process: " + err;
+        return out;
+    }
+    Variant pid_value = process_class->call("myPid");
     err = java_exception(wrapper);
     if (!err.is_empty()) {
-        out["error"] = "Could not set the WebView data directory suffix. Make sure this is Android 9 (API 28) or newer and that no WebView was created earlier in this process. " + err;
+        out["error"] = "Could not obtain Android process ID: " + err;
+        return out;
+    }
+    const int64_t pid = (int64_t)pid_value;
+    const String data_suffix = String("gyp_") + itos(pid);
+
+    Variant webview_class_v = wrapper->call("wrap", String("android.webkit.WebView"));
+    err = java_exception(wrapper);
+    Object *webview_class = as_object(webview_class_v);
+    if (!err.is_empty() || !webview_class) {
+        out["error"] = "Could not wrap android.webkit.WebView: " + err;
+        return out;
+    }
+
+    // Android 9+ requires this to happen before WebView is initialized in this
+    // process. The PID suffix prevents the editor and game processes from
+    // competing for the same WebView data directory.
+    webview_class->call("setDataDirectorySuffix", data_suffix);
+    err = java_exception(wrapper);
+    if (!err.is_empty()) {
+        out["error"] = "Could not set WebView data directory suffix '" + data_suffix +
+            "'. This must run before any WebView initialization in this process; Android 9 (API 28)+ is required. " + err;
         return out;
     }
 
