@@ -40,7 +40,7 @@ protected:
 
 public:
     // Must be public: godot-cpp binds this virtual through a generated thunk.
-    void _process(double p_delta);
+    void _process(double p_delta) override;
     YouTubePlayer();
     ~YouTubePlayer();
 
