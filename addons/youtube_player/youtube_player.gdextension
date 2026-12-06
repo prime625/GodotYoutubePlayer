@@ -1,0 +1,14 @@
+[configuration]
+entry_symbol = "youtube_player_library_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+android.debug.arm64 = "res://addons/youtube_player/bin/android/arm64/libgodot_youtube_player.so"
+android.release.arm64 = "res://addons/youtube_player/bin/android/arm64/libgodot_youtube_player.so"
+android.debug.arm32 = "res://addons/youtube_player/bin/android/arm32/libgodot_youtube_player.so"
+android.release.arm32 = "res://addons/youtube_player/bin/android/arm32/libgodot_youtube_player.so"
+android.debug.x86_64 = "res://addons/youtube_player/bin/android/x86_64/libgodot_youtube_player.so"
+android.release.x86_64 = "res://addons/youtube_player/bin/android/x86_64/libgodot_youtube_player.so"
+android.debug.x86 = "res://addons/youtube_player/bin/android/x86/libgodot_youtube_player.so"
+android.release.x86 = "res://addons/youtube_player/bin/android/x86/libgodot_youtube_player.so"
