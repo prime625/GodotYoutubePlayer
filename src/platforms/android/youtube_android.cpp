@@ -51,6 +51,18 @@ Dictionary youtube_android_create_webview(Control *, Variant &activity, Variant 
     clear_exception(wrapper);
     Object *webview_class = as_object(webview_class_v);
     if (!webview_class) { out["error"] = "Could not wrap android.webkit.WebView."; return out; }
+
+    // Godot Android Editor can run the game in a separate process. Both processes
+    // otherwise try to use WebView's default data directory, which Android forbids.
+    // Set a dedicated directory for the game process BEFORE constructing any WebView.
+    // This API is available from Android 9 (API 28).
+    webview_class->call("setDataDirectorySuffix", String("godot_youtube_player"));
+    err = java_exception(wrapper);
+    if (!err.is_empty()) {
+        out["error"] = "Could not set the WebView data directory suffix. Make sure this is Android 9 (API 28) or newer and that no WebView was created earlier in this process. " + err;
+        return out;
+    }
+
     web_view = webview_class->call("WebView", activity);
     err = java_exception(wrapper);
     Object *wv = as_object(web_view);
