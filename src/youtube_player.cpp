@@ -142,7 +142,12 @@ void YouTubePlayer::load_video(const String &p_video_id) {
 #endif
 }
 
-void YouTubePlayer::play() { _android_run_javascript("if(window.ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();"); }
+void YouTubePlayer::play() {
+    // The user's tap occurs in Godot, not inside WebView. Explicitly unmute
+    // before requesting playback so WebView media-gesture policy cannot leave
+    // the embedded player muted. Java also disables WebView's gesture gate.
+    _android_run_javascript("if(window.ytPlayer){if(ytPlayer.unMute)ytPlayer.unMute();if(ytPlayer.playVideo)ytPlayer.playVideo();}");
+}
 void YouTubePlayer::pause() { _android_run_javascript("if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();"); }
 void YouTubePlayer::seek(double p_seconds) {
     _android_run_javascript("if(window.ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(" + String::num(MAX(0.0, p_seconds), 3) + ", true);");
