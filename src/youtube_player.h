@@ -1,0 +1,58 @@
+#ifndef GODOT_YOUTUBE_PLAYER_H
+#define GODOT_YOUTUBE_PLAYER_H
+
+#include <godot_cpp/classes/control.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/rect2.hpp>
+#include <godot_cpp/variant/vector2.hpp>
+#include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/variant.hpp>
+
+namespace godot {
+
+class YouTubePlayer : public Control {
+    GDCLASS(YouTubePlayer, Control)
+
+private:
+    String video_id;
+    bool created = false;
+    bool player_ready = false;
+    Rect2 last_rect;
+    Variant activity;
+    Variant java_wrapper;
+    Variant android_runtime;
+    Variant decor_view;
+    Variant web_view;
+    Variant frame_layout_params;
+
+    void _android_create_view();
+    void _android_remove_view();
+    void _android_sync_rect(const Rect2 &p_rect, const Vector2 &p_viewport_size, bool p_visible);
+    void _android_load_video(const String &p_video_id);
+    void _android_run_javascript(const String &p_script);
+    void _android_eval_javascript(const String &p_script);
+    bool requested_visible = true;
+    void _dispatch_to_ui(const StringName &p_method, const Array &p_args = Array());
+
+protected:
+    static void _bind_methods();
+    void _notification(int p_what);
+    void _process(double p_delta);
+
+public:
+    YouTubePlayer();
+    ~YouTubePlayer();
+
+    bool is_available() const;
+    void load_video(const String &p_video_id);
+    void play();
+    void pause();
+    void seek(double p_seconds);
+    void set_volume(int p_volume);
+    void mute();
+    void unmute();
+    void set_player_visible(bool p_visible);
+};
+
+} // namespace godot
+#endif
