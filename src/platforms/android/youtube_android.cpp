@@ -159,9 +159,18 @@ String youtube_android_make_embed_html(const String &video_id) {
     String safe_id = video_id.replace("&", "").replace("\"", "").replace("'", "").replace("<", "").replace(">", "");
     return String("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>") +
         "<style>html,body,#player{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}</style></head><body>" +
-        "<div id='player'></div><script>var ytPlayer;function onYouTubeIframeAPIReady(){ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'" + safe_id +
-        "',playerVars:{playsinline:1,controls:1,rel:0,fs:0,enablejsapi:1},events:{}});}</script>" +
-        "<script src='https://www.youtube.com/iframe_api'></script></body></html>";
+        "<div id='player'></div><script>" +
+        "console.log('GYP: embed document loaded; video=" + safe_id + "');" +
+        "window.onerror=function(message,source,line,column,error){console.error('GYP JS error: '+message+' at '+source+':'+line+':'+column);};" +
+        "var ytPlayer;function onYouTubeIframeAPIReady(){console.log('GYP: YouTube iframe API ready');" +
+        "ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'" + safe_id +
+        "',playerVars:{playsinline:1,controls:1,rel:0,fs:0,enablejsapi:1},events:{" +
+        "onReady:function(){console.log('GYP: YouTube player ready');}," +
+        "onStateChange:function(e){console.log('GYP: player state='+e.data);}," +
+        "onError:function(e){console.error('GYP: YouTube player error='+e.data);}" +
+        "}});} " +
+        "setTimeout(function(){if(!window.YT||!YT.Player)console.error('GYP: YouTube iframe API did not become ready within 15 seconds');},15000);" +
+        "</script><script src='https://www.youtube.com/iframe_api' onerror='console.error(\"GYP: failed to load iframe_api script\")'></script></body></html>";
 }
 
 void youtube_android_load_html(const Variant &java_wrapper, const Variant &web_view, const String &html) {
