@@ -197,13 +197,30 @@ void youtube_android_eval_javascript(const Variant &java_wrapper, const Variant 
 
 String youtube_android_drain_diagnostics(const Variant &java_wrapper) {
 #ifdef ANDROID_ENABLED
+    // A Java void/null result must never be stringified: Variant::stringify()
+    // turns NIL into the literal text "<null>", which was then emitted to the
+    // Status label every polling interval. Treat NIL as no message and report
+    // the condition only once so a bridge/version mismatch cannot spam UI.
+    static bool null_result_reported = false;
+
     Object *wrapper = as_object(java_wrapper);
     String error;
     Object *bridge = get_bridge(wrapper, error);
     if (!bridge) return error.is_empty() ? String() : String("Java diagnostics bridge error: ") + error;
+
     Variant result = bridge->call("drainDiagnostics");
     error = java_exception(wrapper);
     if (!error.is_empty()) return String("Java diagnostics polling failed: ") + error;
+
+    if (result.get_type() == Variant::NIL) {
+        if (!null_result_reported) {
+            null_result_reported = true;
+            return "Java diagnostics returned null. Check that the updated WebViewBridge.java is compiled into this APK.";
+        }
+        return String();
+    }
+
+    if (result.get_type() == Variant::STRING) return (String)result;
     return result.stringify();
 #else
     return String();
