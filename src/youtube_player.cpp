@@ -63,8 +63,21 @@ void YouTubePlayer::_notification(int p_what) {
     }
 }
 
-void YouTubePlayer::_process(double) {
+void YouTubePlayer::_process(double p_delta) {
 #ifdef ANDROID_ENABLED
+    if (created) {
+        diagnostic_poll_elapsed += p_delta;
+        if (diagnostic_poll_elapsed >= 0.25) {
+            diagnostic_poll_elapsed = 0.0;
+            String queued = youtube_android_drain_diagnostics(java_wrapper);
+            if (!queued.is_empty()) {
+                PackedStringArray messages = queued.split("\n");
+                for (int i = 0; i < messages.size(); i++) {
+                    if (!messages[i].strip_edges().is_empty()) _debug(messages[i]);
+                }
+            }
+        }
+    }
     if (created && is_inside_tree()) {
         Rect2 current = get_global_rect();
         if (current != last_rect) {
@@ -161,7 +174,8 @@ void YouTubePlayer::_android_create_view() {
         return;
     }
     created = true;
-    _debug("Native WebView created and attached. Waiting for layout synchronization...");
+    diagnostic_poll_elapsed = 0.0;
+    _debug("Native WebView created and attached. Java callbacks will be forwarded to the Status label.");
     last_rect = Rect2(-1, -1, -1, -1);
     if (!video_id.is_empty()) _android_load_video(video_id);
     call_deferred("emit_signal", StringName("player_created"));
@@ -187,7 +201,7 @@ void YouTubePlayer::_android_load_video(const String &p_video_id) {
     _debug("Preparing YouTube embed HTML for video " + p_video_id + "...");
     String html = youtube_android_make_embed_html(p_video_id);
     youtube_android_load_html(java_wrapper, web_view, html);
-    _debug("HTML load request sent to WebView. Waiting for page and YouTube API...");
+    _debug("HTML load request sent. Waiting for WebView navigation and JavaScript console callbacks...");
 #endif
 }
 
