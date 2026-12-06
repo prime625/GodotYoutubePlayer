@@ -51,12 +51,34 @@ jobs:
           sdkmanager "ndk;28.1.13356709"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+      - name: Clean native build outputs
+        run: |
+          # Never allow an object/library from an earlier source revision to
+          # participate in this build.
+          scons -c platform=android target=template_release arch=${{ matrix.scons_arch }} api_version=4.7 || true
+          rm -rf bin .sconsign.dblite .sconf_temp
       - name: Build native library
         run: scons platform=android target=template_release arch=${{ matrix.scons_arch }} api_version=4.7
+      - name: Verify native library has no unresolved project symbols
+        shell: bash
+        run: |
+          NM="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          LIB="bin/android/libgodot_youtube_player.so"
+          if [ ! -f "$LIB" ]; then
+            echo "ERROR: Expected native library was not produced: $LIB"
+            exit 1
+          fi
+          echo "Checking unresolved youtube_android_* references in $LIB"
+          if "$NM" -D --undefined-only "$LIB" | c++filt | grep -E 'godot::youtube_android_[[:alnum:]_]*\('; then
+            echo "ERROR: Native library references an unimplemented youtube_android_* function."
+            exit 1
+          fi
+          echo "Native project symbols are internally resolved."
       - name: Stage ABI library
         run: |
           mkdir -p "package/addons/youtube_player/bin/android/${{ matrix.gdext_arch }}"
           cp bin/android/libgodot_youtube_player.so "package/addons/youtube_player/bin/android/${{ matrix.gdext_arch }}/"
+          printf 'Source commit: %s\nABI: %s\nBuilt from clean SCons outputs.\n' "$GITHUB_SHA" "${{ matrix.gdext_arch }}" > "package/addons/youtube_player/bin/android/${{ matrix.gdext_arch }}/BUILD_INFO.txt"
       - name: Upload ABI artifact
         uses: actions/upload-artifact@v4
         with:
