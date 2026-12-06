@@ -88,14 +88,14 @@ Dictionary youtube_android_create_webview(Control *, Variant &activity, Variant 
     Object *decor = as_object(decor_view);
     if (!decor) { out["error"] = "Window.getDecorView() returned null."; return out; }
 
-    Variant flp_class_v = wrapper->call("wrap", String("android.widget.FrameLayout$LayoutParams"));
+    Variant flp_class_v = wrapper->call("wrap", String("android.view.ViewGroup$LayoutParams"));
     clear_exception(wrapper);
     Object *flp_class = as_object(flp_class_v);
-    if (!flp_class) { out["error"] = "Could not wrap FrameLayout.LayoutParams."; return out; }
+    if (!flp_class) { out["error"] = "Could not wrap android.view.ViewGroup.LayoutParams."; return out; }
     layout_params = flp_class->call("LayoutParams", 1, 1);
     err = java_exception(wrapper);
     Object *lp = as_object(layout_params);
-    if (!err.is_empty() || !lp) { out["error"] = "Could not create FrameLayout.LayoutParams. " + err; return out; }
+    if (!err.is_empty() || !lp) { out["error"] = "Could not create android.view.ViewGroup.LayoutParams. " + err; return out; }
     decor->call("addView", web_view, layout_params);
     err = java_exception(wrapper);
     if (!err.is_empty()) { out["error"] = "Could not attach WebView to Android view hierarchy. " + err; return out; }
@@ -133,7 +133,7 @@ void youtube_android_set_rect(const Rect2 &r, const Vector2 &vp_size, const Vari
     int h = MAX(1, (int)std::lround(r.size.y * sy));
     Object *wrapper = as_object(java_wrapper);
     if (wrapper) {
-        Variant params_class_v = wrapper->call("wrap", String("android.widget.FrameLayout$LayoutParams"));
+        Variant params_class_v = wrapper->call("wrap", String("android.view.ViewGroup$LayoutParams"));
         clear_exception(wrapper);
         Object *params_class = as_object(params_class_v);
         if (params_class) {
