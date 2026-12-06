@@ -16,15 +16,40 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import java.util.ArrayList;
 
 /**
  * Source-level Android bridge. Compiled directly into the host APK; no AAR.
  * Diagnostic build: WebView navigation, HTTP, SSL and JavaScript-console
- * messages are written to Logcat with the GodotYouTubePlayer tag.
+ * messages are queued for the GDExtension and also written to Logcat.
  */
 public final class WebViewBridge {
     private static final String TAG = "GodotYouTubePlayer";
     private static boolean dataDirectoryConfigured = false;
+    private static final ArrayList<String> diagnosticQueue = new ArrayList<>();
+
+    private static void report(String message) {
+        Log.i(TAG, message);
+        synchronized (diagnosticQueue) {
+            diagnosticQueue.add(message);
+            // Keep the queue bounded if Godot is temporarily not polling.
+            while (diagnosticQueue.size() > 100) diagnosticQueue.remove(0);
+        }
+    }
+
+    /** Called by the GDExtension to forward Java-side events into Godot. */
+    public static String drainDiagnostics() {
+        synchronized (diagnosticQueue) {
+            if (diagnosticQueue.isEmpty()) return "";
+            StringBuilder result = new StringBuilder();
+            for (String item : diagnosticQueue) {
+                if (result.length() > 0) result.append("\n");
+                result.append(item.replace("\n", " "));
+            }
+            diagnosticQueue.clear();
+            return result.toString();
+        }
+    }
 
     private WebViewBridge() {}
 
@@ -40,7 +65,7 @@ public final class WebViewBridge {
             }
         }
 
-        Log.i(TAG, "Creating WebView. SDK=" + Build.VERSION.SDK_INT + ", pid=" + Process.myPid());
+        report("Java: Creating WebView. SDK=" + Build.VERSION.SDK_INT + ", pid=" + Process.myPid());
         WebView view = new WebView(activity);
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -57,21 +82,21 @@ public final class WebViewBridge {
         view.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView webView, String url, android.graphics.Bitmap favicon) {
-                Log.i(TAG, "Page started: " + url);
+                report("WebView: Page started: " + url);
             }
 
             @Override
             public void onPageFinished(WebView webView, String url) {
-                Log.i(TAG, "Page finished: " + url);
+                report("WebView: Page finished: " + url);
             }
 
             @Override
             public void onReceivedError(WebView webView, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
-                    Log.e(TAG, "Main-frame load error: " + request.getUrl() + " code=" + error.getErrorCode()
+                    report("ERROR: Main-frame load error: " + request.getUrl() + " code=" + error.getErrorCode()
                             + " description=" + error.getDescription());
                 } else if (request != null) {
-                    Log.w(TAG, "Resource load error: " + request.getUrl() + " code=" + error.getErrorCode()
+                    report("WebView resource warning: " + request.getUrl() + " code=" + error.getErrorCode()
                             + " description=" + error.getDescription());
                 }
             }
@@ -79,12 +104,12 @@ public final class WebViewBridge {
             @Override
             public void onReceivedHttpError(WebView webView, WebResourceRequest request,
                                             android.webkit.WebResourceResponse response) {
-                Log.e(TAG, "HTTP " + response.getStatusCode() + " for " + request.getUrl());
+                report("HTTP ERROR " + response.getStatusCode() + " for " + request.getUrl());
             }
 
             @Override
             public void onReceivedSslError(WebView webView, SslErrorHandler handler, SslError error) {
-                Log.e(TAG, "SSL error: " + error);
+                report("SSL ERROR: " + error);
                 // Never bypass certificate validation.
                 handler.cancel();
             }
@@ -95,8 +120,7 @@ public final class WebViewBridge {
             public boolean onConsoleMessage(ConsoleMessage message) {
                 String line = "JS " + message.messageLevel() + ": " + message.message()
                         + " (" + message.sourceId() + ":" + message.lineNumber() + ")";
-                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e(TAG, line);
-                else Log.i(TAG, line);
+                report(line);
                 return true;
             }
         });
@@ -109,7 +133,7 @@ public final class WebViewBridge {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(1, 1);
         ((ViewGroup) decor).addView(view, params);
         view.setVisibility(View.VISIBLE);
-        Log.i(TAG, "WebView attached to activity decor view");
+        report("Java: WebView attached to activity decor view");
         return view;
     }
 
@@ -122,13 +146,13 @@ public final class WebViewBridge {
         view.setX(x);
         view.setY(y);
         view.setVisibility(visible ? View.VISIBLE : View.GONE);
-        Log.d(TAG, "WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
+        report("Java: WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
                 + " visible=" + visible);
     }
 
     public static void remove(Activity activity, WebView view) {
         if (view == null) return;
-        Log.i(TAG, "Removing WebView");
+        report("Java: Removing WebView");
         ViewParentRemoval.removeFromParent(view);
         view.stopLoading();
         view.loadUrl("about:blank");
@@ -138,13 +162,14 @@ public final class WebViewBridge {
 
     public static void loadHtml(WebView view, String html) {
         if (view == null) return;
-        Log.i(TAG, "Loading HTML into WebView; chars=" + (html == null ? 0 : html.length()));
+        report("Java: Loading HTML into WebView; chars=" + (html == null ? 0 : html.length()));
         view.loadDataWithBaseURL("https://www.youtube.com", html,
                 "text/html", "UTF-8", null);
     }
 
     public static void evaluate(WebView view, String script) {
         if (view == null) return;
+        report("Java: evaluateJavascript requested");
         view.evaluateJavascript(script, null);
     }
 
