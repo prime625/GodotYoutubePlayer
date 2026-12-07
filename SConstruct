@@ -13,7 +13,16 @@ env.Append(CPPPATH=["src"])
 if platform == "android":
     sources = Glob("src/*.cpp") + Glob("src/platforms/android/*.cpp")
     library = env.SharedLibrary(target="bin/android/libgodot_youtube_player", source=sources)
+elif platform == "ios":
+    # iOS builds are produced on macOS with Xcode's Apple Clang toolchain.
+    # Register SCons' Objective-C++ builder for the .mm backend.
+    env.Tool("objcxx")
+    sources = Glob("src/*.cpp") + Glob("src/platforms/ios/*.mm")
+    env.Append(OBJCXXFLAGS=["-fobjc-arc"])
+    env.Append(LINKFLAGS=["-framework", "UIKit", "-framework", "WebKit"])
+    env.Replace(SHLIBSUFFIX=".dylib")
+    library = env.SharedLibrary(target="bin/ios/libgodot_youtube_player", source=sources)
 else:
-    raise RuntimeError("This first milestone currently builds Android only.")
+    raise RuntimeError("Supported platforms: android, ios.")
 
 Default(library)
