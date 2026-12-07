@@ -18,6 +18,10 @@ private:
     bool created = false;
     bool player_ready = false;
     Rect2 last_rect;
+    // Store the latest layout on the Godot thread, then let the Android UI
+    // callback read it. This avoids marshalling Rect2 through Callable.bind().
+    Rect2 pending_android_rect;
+    Vector2 pending_android_viewport_size;
     Variant activity;
     Variant java_wrapper;
     Variant android_runtime;
@@ -27,7 +31,7 @@ private:
 
     void _android_create_view();
     void _android_remove_view();
-    void _android_sync_rect(const Rect2 &p_rect, const Vector2 &p_viewport_size, bool p_visible);
+    void _android_apply_pending_rect();
     void _android_load_video(const String &p_video_id);
     void _android_run_javascript(const String &p_script);
     void _android_eval_javascript(const String &p_script);
