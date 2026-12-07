@@ -86,7 +86,10 @@ void YouTubePlayer::_process(double p_delta) {
             args.push_back(current);
             args.push_back(get_viewport()->get_visible_rect().size);
             args.push_back(requested_visible);
-            _debug("WebView layout changed: x=" + String::num(current.position.x) + " y=" + String::num(current.position.y) + " width=" + String::num(current.size.x) + " height=" + String::num(current.size.y));
+            Vector2 visible_size = get_viewport()->get_visible_rect().size;
+            _debug("WebView layout changed: x=" + String::num(current.position.x) + " y=" + String::num(current.position.y)
+                    + " width=" + String::num(current.size.x) + " height=" + String::num(current.size.y)
+                    + "; viewport=" + String::num(visible_size.x) + "x" + String::num(visible_size.y));
             _dispatch_to_ui("_android_sync_rect", args);
         }
     }
@@ -197,7 +200,15 @@ void YouTubePlayer::_android_remove_view() {
 
 void YouTubePlayer::_android_sync_rect(const Rect2 &p_rect, const Vector2 &p_viewport_size, bool p_visible) {
 #ifdef ANDROID_ENABLED
-    if (web_view.get_type() == Variant::OBJECT) youtube_android_set_rect(p_rect, p_viewport_size, java_wrapper, decor_view, web_view, frame_layout_params, p_visible);
+    _debug("Android UI thread received rect sync: control=" + String::num(p_rect.position.x) + "," + String::num(p_rect.position.y)
+            + " " + String::num(p_rect.size.x) + "x" + String::num(p_rect.size.y)
+            + "; viewport=" + String::num(p_viewport_size.x) + "x" + String::num(p_viewport_size.y)
+            + "; visible=" + (p_visible ? "true" : "false"));
+    if (web_view.get_type() == Variant::OBJECT) {
+        _debug(youtube_android_set_rect(p_rect, p_viewport_size, java_wrapper, decor_view, web_view, frame_layout_params, p_visible));
+    } else {
+        _debug("Android rect sync failed: WebView object is not available.");
+    }
 #endif
 }
 
