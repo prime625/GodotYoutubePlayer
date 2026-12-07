@@ -205,7 +205,6 @@ public final class WebViewBridge {
             if (Build.VERSION.SDK_INT >= 21) view.setElevation(10000.0f);
         }
 
-        dumpViewTree(decor, "decor", 0);
         return view;
     }
 
@@ -282,6 +281,20 @@ public final class WebViewBridge {
                     + " @" + finalParams.x + "," + finalParams.y)));
         } catch (Throwable error) {
             report(Log.ERROR, "SET_RECT FAILED: " + Log.getStackTraceString(error));
+        }
+    }
+
+    public static void pause(WebView view) {
+        if (view == null) return;
+        try { view.onPause(); } catch (Throwable error) {
+            report(Log.WARN, "WebView pause failed: " + error);
+        }
+    }
+
+    public static void resume(WebView view) {
+        if (view == null) return;
+        try { view.onResume(); } catch (Throwable error) {
+            report(Log.WARN, "WebView resume failed: " + error);
         }
     }
 
