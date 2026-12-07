@@ -1,0 +1,56 @@
+name: Build GodotYouTubePlayer iOS (ARM64 Device)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build iOS ARM64 device library
+    runs-on: macos-14
+    steps:
+      - name: Checkout extension
+        uses: actions/checkout@v4
+      - name: Checkout godot-cpp
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot-cpp
+          ref: 10.0.0-stable
+          path: godot-cpp
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install SCons
+        run: python -m pip install --upgrade scons
+      - name: Select Xcode toolchain
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          clang++ --version
+      - name: Clean iOS build outputs
+        run: |
+          scons -c platform=ios target=template_release arch=arm64 api_version=4.7 || true
+          rm -rf bin .sconsign.dblite .sconf_temp
+      - name: Build iOS ARM64 device library
+        run: scons platform=ios target=template_release arch=arm64 api_version=4.7
+      - name: Verify library
+        run: |
+          test -f bin/ios/libgodot_youtube_player.dylib
+          file bin/ios/libgodot_youtube_player.dylib
+          xcrun lipo -info bin/ios/libgodot_youtube_player.dylib
+      - name: Stage iOS addon
+        run: |
+          mkdir -p package/addons/youtube_player/bin/ios
+          cp bin/ios/libgodot_youtube_player.dylib package/addons/youtube_player/bin/ios/
+          cp addons/youtube_player/youtube_player.gdextension package/addons/youtube_player/
+          cp -r demo package/demo
+          printf 'Source commit: %s\nPlatform: iOS device ARM64\nTarget: template_release\n' "$GITHUB_SHA" > package/addons/youtube_player/bin/ios/BUILD_INFO.txt
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotYouTubePlayer-iOS-ARM64
+          path: package/
+          if-no-files-found: error
