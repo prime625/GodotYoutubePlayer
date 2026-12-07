@@ -28,7 +28,7 @@ void YouTubePlayer::_bind_methods() {
 
     ClassDB::bind_method(D_METHOD("_android_create_view"), &YouTubePlayer::_android_create_view);
     ClassDB::bind_method(D_METHOD("_android_remove_view"), &YouTubePlayer::_android_remove_view);
-    ClassDB::bind_method(D_METHOD("_android_sync_rect", "rect", "viewport_size", "visible"), &YouTubePlayer::_android_sync_rect);
+    ClassDB::bind_method(D_METHOD("_android_apply_pending_rect"), &YouTubePlayer::_android_apply_pending_rect);
     ClassDB::bind_method(D_METHOD("_android_load_video", "video_id"), &YouTubePlayer::_android_load_video);
     ClassDB::bind_method(D_METHOD("_android_run_javascript", "script"), &YouTubePlayer::_android_run_javascript);
     ClassDB::bind_method(D_METHOD("_android_eval_javascript", "script"), &YouTubePlayer::_android_eval_javascript);
@@ -82,15 +82,13 @@ void YouTubePlayer::_process(double p_delta) {
         Rect2 current = get_global_rect();
         if (current != last_rect) {
             last_rect = current;
-            Array args;
-            args.push_back(current);
-            args.push_back(get_viewport()->get_visible_rect().size);
-            args.push_back(requested_visible);
-            Vector2 visible_size = get_viewport()->get_visible_rect().size;
+            pending_android_rect = current;
+            pending_android_viewport_size = get_viewport()->get_visible_rect().size;
+            Vector2 visible_size = pending_android_viewport_size;
             _debug("WebView layout changed: x=" + String::num(current.position.x) + " y=" + String::num(current.position.y)
                     + " width=" + String::num(current.size.x) + " height=" + String::num(current.size.y)
                     + "; viewport=" + String::num(visible_size.x) + "x" + String::num(visible_size.y));
-            _dispatch_to_ui("_android_sync_rect", args);
+            _dispatch_to_ui("_android_apply_pending_rect");
         }
     }
 #endif
@@ -165,8 +163,9 @@ void YouTubePlayer::set_player_visible(bool p_visible) {
     requested_visible = p_visible;
 #ifdef ANDROID_ENABLED
     if (created) {
-        Array args; args.push_back(get_global_rect()); args.push_back(get_viewport()->get_visible_rect().size); args.push_back(requested_visible);
-        _dispatch_to_ui("_android_sync_rect", args);
+        pending_android_rect = get_global_rect();
+        pending_android_viewport_size = get_viewport()->get_visible_rect().size;
+        _dispatch_to_ui("_android_apply_pending_rect");
     }
 #endif
 }
@@ -198,14 +197,17 @@ void YouTubePlayer::_android_remove_view() {
 #endif
 }
 
-void YouTubePlayer::_android_sync_rect(const Rect2 &p_rect, const Vector2 &p_viewport_size, bool p_visible) {
+void YouTubePlayer::_android_apply_pending_rect() {
 #ifdef ANDROID_ENABLED
-    _debug("Android UI thread received rect sync: control=" + String::num(p_rect.position.x) + "," + String::num(p_rect.position.y)
-            + " " + String::num(p_rect.size.x) + "x" + String::num(p_rect.size.y)
-            + "; viewport=" + String::num(p_viewport_size.x) + "x" + String::num(p_viewport_size.y)
-            + "; visible=" + (p_visible ? "true" : "false"));
+    const Rect2 rect = pending_android_rect;
+    const Vector2 viewport_size = pending_android_viewport_size;
+    const bool visible = requested_visible;
+    _debug("Android UI thread applying stored rect: control=" + String::num(rect.position.x) + "," + String::num(rect.position.y)
+            + " " + String::num(rect.size.x) + "x" + String::num(rect.size.y)
+            + "; viewport=" + String::num(viewport_size.x) + "x" + String::num(viewport_size.y)
+            + "; visible=" + (visible ? "true" : "false"));
     if (web_view.get_type() == Variant::OBJECT) {
-        _debug(youtube_android_set_rect(p_rect, p_viewport_size, java_wrapper, decor_view, web_view, frame_layout_params, p_visible));
+        _debug(youtube_android_set_rect(rect, viewport_size, java_wrapper, decor_view, web_view, frame_layout_params, visible));
     } else {
         _debug("Android rect sync failed: WebView object is not available.");
     }
