@@ -28,6 +28,8 @@ void YouTubePlayer::_bind_methods() {
 
     ClassDB::bind_method(D_METHOD("_android_create_view"), &YouTubePlayer::_android_create_view);
     ClassDB::bind_method(D_METHOD("_android_remove_view"), &YouTubePlayer::_android_remove_view);
+    ClassDB::bind_method(D_METHOD("_android_pause_view"), &YouTubePlayer::_android_pause_view);
+    ClassDB::bind_method(D_METHOD("_android_resume_view"), &YouTubePlayer::_android_resume_view);
     ClassDB::bind_method(D_METHOD("_android_apply_pending_rect"), &YouTubePlayer::_android_apply_pending_rect);
     ClassDB::bind_method(D_METHOD("_android_load_video", "video_id"), &YouTubePlayer::_android_load_video);
     ClassDB::bind_method(D_METHOD("_android_run_javascript", "script"), &YouTubePlayer::_android_run_javascript);
@@ -56,6 +58,14 @@ void YouTubePlayer::_notification(int p_what) {
         _debug("Platform: non-Android. Native Android WebView is unavailable in this run.");
         _debug("This is expected when running the project on desktop/editor without an Android export.");
 #endif
+    } else if (p_what == NOTIFICATION_APPLICATION_PAUSED) {
+#ifdef ANDROID_ENABLED
+        if (created) _dispatch_to_ui("_android_pause_view");
+#endif
+    } else if (p_what == NOTIFICATION_APPLICATION_RESUMED) {
+#ifdef ANDROID_ENABLED
+        if (created) _dispatch_to_ui("_android_resume_view");
+#endif
     } else if (p_what == NOTIFICATION_PREDELETE) {
 #ifdef ANDROID_ENABLED
         if (created) _dispatch_to_ui("_android_remove_view");
@@ -80,10 +90,12 @@ void YouTubePlayer::_process(double p_delta) {
     }
     if (created && is_inside_tree()) {
         Rect2 current = get_global_rect();
-        if (current != last_rect) {
+        Vector2 current_viewport_size = get_viewport()->get_visible_rect().size;
+        if (current != last_rect || current_viewport_size != last_viewport_size) {
             last_rect = current;
+            last_viewport_size = current_viewport_size;
             pending_android_rect = current;
-            pending_android_viewport_size = get_viewport()->get_visible_rect().size;
+            pending_android_viewport_size = current_viewport_size;
             Vector2 visible_size = pending_android_viewport_size;
             _debug("WebView layout changed: x=" + String::num(current.position.x) + " y=" + String::num(current.position.y)
                     + " width=" + String::num(current.size.x) + " height=" + String::num(current.size.y)
@@ -184,6 +196,7 @@ void YouTubePlayer::_android_create_view() {
     diagnostic_poll_elapsed = 0.0;
     _debug("Native WebView created and attached. Java callbacks will be forwarded to the Status label.");
     last_rect = Rect2(-1, -1, -1, -1);
+    last_viewport_size = Vector2(-1, -1);
     if (!video_id.is_empty()) _android_load_video(video_id);
     call_deferred("emit_signal", StringName("player_created"));
 #endif
@@ -194,6 +207,25 @@ void YouTubePlayer::_android_remove_view() {
     youtube_android_remove_webview(decor_view, web_view);
     web_view = Variant(); decor_view = Variant(); frame_layout_params = Variant();
     created = false; player_ready = false;
+#endif
+}
+
+
+void YouTubePlayer::_android_pause_view() {
+#ifdef ANDROID_ENABLED
+    if (web_view.get_type() == Variant::OBJECT) {
+        youtube_android_eval_javascript(java_wrapper, web_view,
+            "if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();");
+        youtube_android_pause_webview(java_wrapper, web_view);
+    }
+#endif
+}
+
+void YouTubePlayer::_android_resume_view() {
+#ifdef ANDROID_ENABLED
+    if (web_view.get_type() == Variant::OBJECT) {
+        youtube_android_resume_webview(java_wrapper, web_view);
+    }
 #endif
 }
 
