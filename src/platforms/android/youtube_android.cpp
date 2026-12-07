@@ -175,9 +175,9 @@ String youtube_android_set_rect(const Rect2 &r, const Vector2 &vp_size, const Va
     error = java_exception(wrapper);
     if (!error.is_empty()) {
         clear_exception(wrapper);
-        return before + "; JAVA EXCEPTION=" + error;
+        return before + String("; JAVA EXCEPTION=") + error;
     }
-    return before + "; Java setRect call completed.";
+    return before + String("; Java setRect call completed.");
 #else
     return "RECT SYNC unavailable outside Android.";
 #endif
