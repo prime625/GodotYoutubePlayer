@@ -12,3 +12,5 @@ android.debug.x86_64 = "res://addons/youtube_player/bin/android/x86_64/libgodot_
 android.release.x86_64 = "res://addons/youtube_player/bin/android/x86_64/libgodot_youtube_player.so"
 android.debug.x86 = "res://addons/youtube_player/bin/android/x86/libgodot_youtube_player.so"
 android.release.x86 = "res://addons/youtube_player/bin/android/x86/libgodot_youtube_player.so"
+ios.arm64.debug = "res://addons/youtube_player/bin/ios/libgodot_youtube_player.dylib"
+ios.arm64.release = "res://addons/youtube_player/bin/ios/libgodot_youtube_player.dylib"
