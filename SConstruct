@@ -14,16 +14,15 @@ if platform == "android":
     sources = Glob("src/*.cpp") + Glob("src/platforms/android/*.cpp")
     library = env.SharedLibrary(target="bin/android/libgodot_youtube_player", source=sources)
 elif platform == "ios":
-    # SCons does not ship an "objcxx" tool module. Compile Objective-C++
-    # through the existing C++ toolchain, adding .mm as a C++ source suffix.
-    # Keep ARC enabled only for the .mm backend; applying it to ordinary .cpp
-    # files makes Apple Clang reject the compilation.
-    cpp_sources = env.Object(source=Glob("src/*.cpp"))
+    # iOS needs shared/PIC object files for the final dynamic library.
+    # Use SharedObject explicitly; Object() creates static objects in the
+    # godot-cpp environment and SCons refuses to link those into a dylib.
+    cpp_sources = env.SharedObject(source=Glob("src/*.cpp"))
 
     objcxx_env = env.Clone()
     objcxx_env.Append(CXXFILESUFFIXES=[".mm"])
     objcxx_env.Append(CXXFLAGS=["-fobjc-arc"])
-    objcxx_sources = objcxx_env.Object(source=Glob("src/platforms/ios/*.mm"))
+    objcxx_sources = objcxx_env.SharedObject(source=Glob("src/platforms/ios/*.mm"))
 
     sources = cpp_sources + objcxx_sources
     env.Append(LINKFLAGS=["-framework", "UIKit", "-framework", "WebKit"])
