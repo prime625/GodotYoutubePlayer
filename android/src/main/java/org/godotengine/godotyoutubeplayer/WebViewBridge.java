@@ -37,6 +37,7 @@ public final class WebViewBridge {
     private static final int MAX_DIAGNOSTIC_CHARS = 24000;
     private static boolean dataDirectoryConfigured = false;
     private static final Map<WebView, WindowManager> PANEL_WINDOWS = new WeakHashMap<>();
+    private static final Map<WebView, WindowManager.LayoutParams> PANEL_PARAMS = new WeakHashMap<>();
 
     private static void report(int priority, String message) {
         Log.println(priority, TAG, message);
@@ -184,11 +185,14 @@ public final class WebViewBridge {
         // WebView in a window layer above the game's rendering surface.
         try {
             WindowManager manager = activity.getWindowManager();
-            Object token = decor.getWindowToken();
+            IBinder token = decor.getWindowToken();
             if (token == null) throw new IllegalStateException("Activity decor has no window token yet");
             WindowManager.LayoutParams params = makePanelParams(1, 1, 0, 0, token);
             manager.addView(view, params);
-            synchronized (PANEL_WINDOWS) { PANEL_WINDOWS.put(view, manager); }
+            synchronized (PANEL_WINDOWS) {
+                PANEL_WINDOWS.put(view, manager);
+                PANEL_PARAMS.put(view, params);
+            }
             view.setVisibility(View.VISIBLE);
             report(Log.INFO, "WebView attached as TYPE_APPLICATION_PANEL above Activity content; hardwareAccelerated="
                     + view.isHardwareAccelerated() + ", decor=" + decor.getWidth() + "x" + decor.getHeight());
@@ -207,42 +211,88 @@ public final class WebViewBridge {
 
     public static void setRect(Activity activity, WebView view,
                                int x, int y, int width, int height, boolean visible) {
-        if (activity == null || view == null) return;
-        int safeWidth = Math.max(1, width);
-        int safeHeight = Math.max(1, height);
-        view.setVisibility(visible ? View.VISIBLE : View.GONE);
-        WindowManager manager;
-        synchronized (PANEL_WINDOWS) { manager = PANEL_WINDOWS.get(view); }
-        if (manager != null) {
-            View decor = activity.getWindow().getDecorView();
-            int[] decorOnScreen = new int[2];
-            decor.getLocationOnScreen(decorOnScreen);
-            WindowManager.LayoutParams params = (WindowManager.LayoutParams) view.getLayoutParams();
-            if (params == null) params = makePanelParams(safeWidth, safeHeight,
-                    decorOnScreen[0] + x, decorOnScreen[1] + y, decor.getWindowToken());
-            params.width = safeWidth;
-            params.height = safeHeight;
-            params.x = decorOnScreen[0] + x;
-            params.y = decorOnScreen[1] + y;
-            manager.updateViewLayout(view, params);
-        } else {
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(safeWidth, safeHeight);
-            view.setLayoutParams(params);
-            view.setX(x);
-            view.setY(y);
-            if (visible) view.bringToFront();
-            if (Build.VERSION.SDK_INT >= 21) view.setElevation(10000.0f);
+        report(Log.INFO, "SET_RECT enter: activity=" + (activity != null)
+                + " view=" + (view != null) + " x=" + x + " y=" + y
+                + " width=" + width + " height=" + height + " visible=" + visible
+                + " thread=" + Thread.currentThread().getName());
+        if (activity == null || view == null) {
+            report(Log.ERROR, "SET_RECT aborted: activity or WebView is null");
+            return;
         }
-        report(Log.INFO, "WebView rect x=" + x + " y=" + y + " w=" + width + " h=" + height
-                + " visible=" + visible + " actual=" + view.getWidth() + "x" + view.getHeight()
-                + " hardwareAccelerated=" + view.isHardwareAccelerated());
+
+        final int safeWidth = Math.max(1, width);
+        final int safeHeight = Math.max(1, height);
+        WindowManager manager;
+        WindowManager.LayoutParams params;
+        synchronized (PANEL_WINDOWS) {
+            manager = PANEL_WINDOWS.get(view);
+            params = PANEL_PARAMS.get(view);
+        }
+
+        try {
+            if (manager != null) {
+                View decor = activity.getWindow().getDecorView();
+                int[] decorOnScreen = new int[2];
+                decor.getLocationOnScreen(decorOnScreen);
+                if (params == null) {
+                    ViewGroup.LayoutParams current = view.getLayoutParams();
+                    if (current instanceof WindowManager.LayoutParams) {
+                        params = (WindowManager.LayoutParams) current;
+                    } else {
+                        params = makePanelParams(safeWidth, safeHeight,
+                                decorOnScreen[0] + x, decorOnScreen[1] + y,
+                                decor.getWindowToken());
+                    }
+                    synchronized (PANEL_WINDOWS) { PANEL_PARAMS.put(view, params); }
+                }
+
+                params.width = safeWidth;
+                params.height = safeHeight;
+                params.x = decorOnScreen[0] + x;
+                params.y = decorOnScreen[1] + y;
+                report(Log.INFO, "SET_RECT panel update: decorOnScreen="
+                        + decorOnScreen[0] + "," + decorOnScreen[1]
+                        + " params=" + params.width + "x" + params.height
+                        + " @" + params.x + "," + params.y
+                        + " flags=0x" + Integer.toHexString(params.flags));
+                manager.updateViewLayout(view, params);
+                view.setVisibility(visible ? View.VISIBLE : View.GONE);
+                view.requestLayout();
+            } else {
+                FrameLayout.LayoutParams childParams =
+                        new FrameLayout.LayoutParams(safeWidth, safeHeight);
+                childParams.leftMargin = x;
+                childParams.topMargin = y;
+                view.setLayoutParams(childParams);
+                view.setVisibility(visible ? View.VISIBLE : View.GONE);
+                if (visible) view.bringToFront();
+                if (Build.VERSION.SDK_INT >= 21) view.setElevation(10000.0f);
+            }
+
+            report(Log.INFO, "SET_RECT applied: actual=" + view.getWidth() + "x" + view.getHeight()
+                    + " visibility=" + view.getVisibility()
+                    + " hardwareAccelerated=" + view.isHardwareAccelerated()
+                    + " parent=" + (view.getParent() == null ? "null" : view.getParent().getClass().getName()));
+            final WindowManager.LayoutParams finalParams = params;
+            view.post(() -> report(Log.INFO, "SET_RECT post-layout: actual="
+                    + view.getWidth() + "x" + view.getHeight()
+                    + " measured=" + view.getMeasuredWidth() + "x" + view.getMeasuredHeight()
+                    + " visibility=" + view.getVisibility()
+                    + (finalParams == null ? "" : " params=" + finalParams.width + "x" + finalParams.height
+                    + " @" + finalParams.x + "," + finalParams.y)));
+        } catch (Throwable error) {
+            report(Log.ERROR, "SET_RECT FAILED: " + Log.getStackTraceString(error));
+        }
     }
 
     public static void remove(Activity activity, WebView view) {
         if (view == null) return;
         report(Log.INFO, "Removing WebView");
         WindowManager manager;
-        synchronized (PANEL_WINDOWS) { manager = PANEL_WINDOWS.remove(view); }
+        synchronized (PANEL_WINDOWS) {
+            manager = PANEL_WINDOWS.remove(view);
+            PANEL_PARAMS.remove(view);
+        }
         if (manager != null) {
             try { manager.removeViewImmediate(view); }
             catch (Throwable error) { report(Log.WARN, "Panel remove failed: " + error); }
