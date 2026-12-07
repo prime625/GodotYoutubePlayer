@@ -126,32 +126,60 @@ void youtube_android_remove_webview(const Variant &, const Variant &web_view) {
 #endif
 }
 
-void youtube_android_set_rect(const Rect2 &r, const Vector2 &vp_size, const Variant &java_wrapper, const Variant &, const Variant &web_view, Variant &, bool visible) {
+String youtube_android_set_rect(const Rect2 &r, const Vector2 &vp_size, const Variant &java_wrapper, const Variant &, const Variant &web_view, Variant &, bool visible) {
 #ifdef ANDROID_ENABLED
     Object *wv = as_object(web_view);
     Object *wrapper = as_object(java_wrapper);
-    if (!wv || !wrapper || vp_size.x <= 0 || vp_size.y <= 0) return;
+    if (!wv || !wrapper) return "RECT SYNC skipped: WebView or Java wrapper is unavailable.";
+    if (vp_size.x <= 0 || vp_size.y <= 0) {
+        return "RECT SYNC skipped: invalid viewport size=" + String::num(vp_size.x)
+                + "x" + String::num(vp_size.y) + ".";
+    }
 
     Object *runtime = Engine::get_singleton()->get_singleton("AndroidRuntime");
     Variant activity = runtime ? runtime->call("getActivity") : Variant();
+    Object *act = as_object(activity);
+    if (!act) return "RECT SYNC skipped: Android Activity is unavailable.";
+
     String error;
     Object *bridge = get_bridge(wrapper, error);
-    if (!bridge) return;
+    if (!bridge) return "RECT SYNC failed to resolve WebViewBridge: " + error;
 
-    Variant window = as_object(activity) ? as_object(activity)->call("getWindow") : Variant();
+    Variant window = act->call("getWindow");
     Object *win = as_object(window);
     Variant decor_v = win ? win->call("getDecorView") : Variant();
     Object *decor = as_object(decor_v);
-    if (!decor) return;
+    if (!decor) return "RECT SYNC skipped: Activity decor is unavailable.";
 
-    const double sx = (double)decor->call("getWidth") / vp_size.x;
-    const double sy = (double)decor->call("getHeight") / vp_size.y;
+    const int decor_w = (int)decor->call("getWidth");
+    const int decor_h = (int)decor->call("getHeight");
+    if (decor_w <= 0 || decor_h <= 0) {
+        return "RECT SYNC skipped: decor has invalid size=" + itos(decor_w) + "x" + itos(decor_h) + ".";
+    }
+
+    const double sx = (double)decor_w / vp_size.x;
+    const double sy = (double)decor_h / vp_size.y;
     const int x = (int)std::lround(r.position.x * sx);
     const int y = (int)std::lround(r.position.y * sy);
     const int w = MAX(1, (int)std::lround(r.size.x * sx));
     const int h = MAX(1, (int)std::lround(r.size.y * sy));
+    const String before = "RECT SYNC: control=" + String::num(r.position.x) + "," + String::num(r.position.y)
+            + " " + String::num(r.size.x) + "x" + String::num(r.size.y)
+            + "; viewport=" + String::num(vp_size.x) + "x" + String::num(vp_size.y)
+            + "; decor=" + itos(decor_w) + "x" + itos(decor_h)
+            + "; scale=" + String::num(sx, 4) + "," + String::num(sy, 4)
+            + "; androidRect=" + itos(x) + "," + itos(y) + " " + itos(w) + "x" + itos(h)
+            + "; visible=" + (visible ? "true" : "false");
+
     bridge->call("setRect", activity, web_view, x, y, w, h, visible);
-    clear_exception(wrapper);
+    error = java_exception(wrapper);
+    if (!error.is_empty()) {
+        clear_exception(wrapper);
+        return before + "; JAVA EXCEPTION=" + error;
+    }
+    return before + "; Java setRect call completed.";
+#else
+    return "RECT SYNC unavailable outside Android.";
 #endif
 }
 
