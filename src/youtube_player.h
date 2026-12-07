@@ -39,7 +39,8 @@ private:
     void _android_run_javascript(const String &p_script);
     void _android_eval_javascript(const String &p_script);
     bool requested_visible = true;
-    double diagnostic_poll_elapsed = 0.0;
+    bool pending_android_visible = true;
+    bool last_applied_visible = false;
     void _dispatch_to_ui(const StringName &p_method, const Array &p_args = Array());
     void _debug(const String &p_message);
 
