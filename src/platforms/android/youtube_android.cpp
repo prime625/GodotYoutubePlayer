@@ -126,6 +126,30 @@ void youtube_android_remove_webview(const Variant &, const Variant &web_view) {
 #endif
 }
 
+void youtube_android_pause_webview(const Variant &java_wrapper, const Variant &web_view) {
+#ifdef ANDROID_ENABLED
+    Object *wrapper = as_object(java_wrapper);
+    String error;
+    Object *bridge = get_bridge(wrapper, error);
+    if (bridge && as_object(web_view)) {
+        bridge->call("pause", web_view);
+        clear_exception(wrapper);
+    }
+#endif
+}
+
+void youtube_android_resume_webview(const Variant &java_wrapper, const Variant &web_view) {
+#ifdef ANDROID_ENABLED
+    Object *wrapper = as_object(java_wrapper);
+    String error;
+    Object *bridge = get_bridge(wrapper, error);
+    if (bridge && as_object(web_view)) {
+        bridge->call("resume", web_view);
+        clear_exception(wrapper);
+    }
+#endif
+}
+
 String youtube_android_set_rect(const Rect2 &r, const Vector2 &vp_size, const Variant &java_wrapper, const Variant &, const Variant &web_view, Variant &, bool visible) {
 #ifdef ANDROID_ENABLED
     Object *wv = as_object(web_view);
@@ -188,9 +212,8 @@ String youtube_android_make_embed_html(const String &video_id) {
     return String("<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>") +
         "<meta name='referrer' content='strict-origin-when-cross-origin'>" +
         "<style>html,body,#player{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}" +
-        "#gyp_surface_badge{position:absolute;z-index:99999;left:4px;top:4px;padding:3px 5px;" +
-        "background:#063;color:#fff;font:11px sans-serif;pointer-events:none}</style></head><body>" +
-        "<div id='player'></div><div id='gyp_surface_badge'>GYP WEBVIEW ACTIVE</div><script>" +
+        "</style></head><body>" +
+        "<div id='player'></div><script>" +
         "console.log('GYP: embed document loaded; href='+window.location.href+'; referrer='+document.referrer+'; video=" + safe_id + "');" +
         "window.onerror=function(message,source,line,column,error){console.error('GYP JS error: '+message+' at '+source+':'+line+':'+column);};" +
         "var ytPlayer;function onYouTubeIframeAPIReady(){console.log('GYP: YouTube iframe API ready');" +
