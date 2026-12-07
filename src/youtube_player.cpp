@@ -1,5 +1,8 @@
 #include "youtube_player.h"
 #include "platforms/android/youtube_android.h"
+#ifdef IOS_ENABLED
+#include "platforms/ios/youtube_ios.h"
+#endif
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -50,33 +53,49 @@ void YouTubePlayer::_notification(int p_what) {
             return;
         }
         _dispatch_to_ui("_android_create_view");
-#else
-        // The native WebView backend is currently Android-only.
+#elif defined(IOS_ENABLED)
+        String error;
+        ios_web_view = youtube_ios_create_webview(error);
+        if (!ios_web_view) {
+            call_deferred("emit_signal", StringName("player_error"), error);
+            return;
+        }
+        created = true;
+        last_rect = Rect2(-1, -1, -1, -1);
+        last_viewport_size = Vector2(-1, -1);
+        if (!video_id.is_empty()) youtube_ios_load_video(ios_web_view, video_id);
+        call_deferred("emit_signal", StringName("player_created"));
 #endif
     } else if (p_what == NOTIFICATION_APPLICATION_PAUSED) {
 #ifdef ANDROID_ENABLED
         if (created) _dispatch_to_ui("_android_pause_view");
+#elif defined(IOS_ENABLED)
+        if (created) youtube_ios_pause(ios_web_view);
 #endif
     } else if (p_what == NOTIFICATION_APPLICATION_RESUMED) {
 #ifdef ANDROID_ENABLED
         if (created) _dispatch_to_ui("_android_resume_view");
+#elif defined(IOS_ENABLED)
+        if (created) youtube_ios_resume(ios_web_view);
 #endif
     } else if (p_what == NOTIFICATION_PREDELETE) {
 #ifdef ANDROID_ENABLED
-        // Java's remove() method safely transfers cleanup to Android's UI
-        // thread and captures the WebView before this Object is destroyed.
-        if (created) {
-            youtube_android_remove_webview(activity, java_wrapper, decor_view, web_view);
-            web_view = Variant();
-            created = false;
-            player_ready = false;
-        }
+        // Java's remove() method safely transfers cleanup to Android's UI thread.
+        if (created) youtube_android_remove_webview(activity, java_wrapper, decor_view, web_view);
+        web_view = Variant();
+        created = false;
+        player_ready = false;
+#elif defined(IOS_ENABLED)
+        if (ios_web_view) youtube_ios_remove_webview(ios_web_view);
+        ios_web_view = nullptr;
+        created = false;
+        player_ready = false;
 #endif
     }
 }
 
 void YouTubePlayer::_process(double) {
-#ifdef ANDROID_ENABLED
+#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
     if (created && is_inside_tree()) {
         const Rect2 current = get_global_rect();
         const Vector2 current_viewport_size = get_viewport()->get_visible_rect().size;
@@ -87,10 +106,14 @@ void YouTubePlayer::_process(double) {
             last_rect = current;
             last_viewport_size = current_viewport_size;
             last_applied_visible = effective_visible;
+#ifdef ANDROID_ENABLED
             pending_android_rect = current;
             pending_android_viewport_size = current_viewport_size;
             pending_android_visible = effective_visible;
             _dispatch_to_ui("_android_apply_pending_rect");
+#elif defined(IOS_ENABLED)
+            youtube_ios_set_rect(ios_web_view, current, current_viewport_size, effective_visible);
+#endif
         }
     }
 #endif
@@ -99,6 +122,8 @@ void YouTubePlayer::_process(double) {
 bool YouTubePlayer::is_available() const {
 #ifdef ANDROID_ENABLED
     return youtube_android_is_available();
+#elif defined(IOS_ENABLED)
+    return true;
 #else
     return false;
 #endif
@@ -138,29 +163,58 @@ void YouTubePlayer::load_video(const String &p_video_id) {
     video_id = clean;
     emit_signal("video_requested", video_id);
 #ifdef ANDROID_ENABLED
-    if (created) {
-        Array args; args.push_back(video_id);
-        _dispatch_to_ui("_android_load_video", args);
-    }
+    if (created) { Array args; args.push_back(video_id); _dispatch_to_ui("_android_load_video", args); }
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_load_video(ios_web_view, video_id);
 #endif
 }
 
 void YouTubePlayer::play() {
-    // The user's tap occurs in Godot, not inside WebView. Explicitly unmute
-    // before requesting playback so WebView media-gesture policy cannot leave
-    // the embedded player muted. Java also disables WebView's gesture gate.
-    _android_run_javascript("if(window.ytPlayer){if(ytPlayer.unMute)ytPlayer.unMute();if(ytPlayer.playVideo)ytPlayer.playVideo();}");
+    const String script = "if(window.ytPlayer){if(ytPlayer.unMute)ytPlayer.unMute();if(ytPlayer.playVideo)ytPlayer.playVideo();}";
+#ifdef ANDROID_ENABLED
+    _android_run_javascript(script);
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_eval_javascript(ios_web_view, script);
+#endif
 }
-void YouTubePlayer::pause() { _android_run_javascript("if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();"); }
+void YouTubePlayer::pause() {
+#ifdef ANDROID_ENABLED
+    _android_run_javascript("if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();");
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_eval_javascript(ios_web_view, "if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();");
+#endif
+}
 void YouTubePlayer::seek(double p_seconds) {
-    _android_run_javascript("if(window.ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(" + String::num(MAX(0.0, p_seconds), 3) + ", true);");
+    const String script = "if(window.ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(" + String::num(MAX(0.0, p_seconds), 3) + ", true);";
+#ifdef ANDROID_ENABLED
+    _android_run_javascript(script);
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_eval_javascript(ios_web_view, script);
+#endif
 }
 void YouTubePlayer::set_volume(int p_volume) {
-    int volume = CLAMP(p_volume, 0, 100);
-    _android_run_javascript("if(window.ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(" + itos(volume) + ");");
+    const int volume = CLAMP(p_volume, 0, 100);
+    const String script = "if(window.ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(" + itos(volume) + ");";
+#ifdef ANDROID_ENABLED
+    _android_run_javascript(script);
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_eval_javascript(ios_web_view, script);
+#endif
 }
-void YouTubePlayer::mute() { _android_run_javascript("if(window.ytPlayer && ytPlayer.mute) ytPlayer.mute();"); }
-void YouTubePlayer::unmute() { _android_run_javascript("if(window.ytPlayer && ytPlayer.unMute) ytPlayer.unMute();"); }
+void YouTubePlayer::mute() {
+#ifdef ANDROID_ENABLED
+    _android_run_javascript("if(window.ytPlayer && ytPlayer.mute) ytPlayer.mute();");
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_eval_javascript(ios_web_view, "if(window.ytPlayer && ytPlayer.mute) ytPlayer.mute();");
+#endif
+}
+void YouTubePlayer::unmute() {
+#ifdef ANDROID_ENABLED
+    _android_run_javascript("if(window.ytPlayer && ytPlayer.unMute) ytPlayer.unMute();");
+#elif defined(IOS_ENABLED)
+    if (created) youtube_ios_eval_javascript(ios_web_view, "if(window.ytPlayer && ytPlayer.unMute) ytPlayer.unMute();");
+#endif
+}
 void YouTubePlayer::set_player_visible(bool p_visible) {
     requested_visible = p_visible;
 #ifdef ANDROID_ENABLED
@@ -171,6 +225,13 @@ void YouTubePlayer::set_player_visible(bool p_visible) {
                 && pending_android_rect.size.x > 0.0 && pending_android_rect.size.y > 0.0;
         last_applied_visible = pending_android_visible;
         _dispatch_to_ui("_android_apply_pending_rect");
+    }
+#elif defined(IOS_ENABLED)
+    if (created && is_inside_tree()) {
+        last_rect = get_global_rect();
+        last_viewport_size = get_viewport()->get_visible_rect().size;
+        last_applied_visible = requested_visible && is_visible_in_tree();
+        youtube_ios_set_rect(ios_web_view, last_rect, last_viewport_size, last_applied_visible);
     }
 #endif
 }
