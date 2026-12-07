@@ -29,6 +29,7 @@ private:
     Variant decor_view;
     Variant web_view;
     Variant frame_layout_params;
+    void *ios_web_view = nullptr;
 
     void _android_create_view();
     void _android_remove_view();
