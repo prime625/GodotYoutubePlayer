@@ -112,11 +112,10 @@ Dictionary youtube_android_create_webview(Control *, Variant &activity, Variant 
 #endif
 }
 
-void youtube_android_remove_webview(const Variant &, const Variant &web_view) {
+void youtube_android_remove_webview(const Variant &activity, const Variant &java_wrapper,
+                                    const Variant &, const Variant &web_view) {
 #ifdef ANDROID_ENABLED
-    Object *runtime = Engine::get_singleton()->get_singleton("AndroidRuntime");
-    Object *wrapper = Engine::get_singleton()->get_singleton("JavaClassWrapper");
-    Variant activity = runtime ? runtime->call("getActivity") : Variant();
+    Object *wrapper = as_object(java_wrapper);
     String error;
     Object *bridge = get_bridge(wrapper, error);
     if (bridge && as_object(web_view)) {
@@ -218,7 +217,7 @@ String youtube_android_make_embed_html(const String &video_id) {
         "window.onerror=function(message,source,line,column,error){console.error('GYP JS error: '+message+' at '+source+':'+line+':'+column);};" +
         "var ytPlayer;function onYouTubeIframeAPIReady(){console.log('GYP: YouTube iframe API ready');" +
         "ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'" + safe_id +
-        "',playerVars:{playsinline:1,controls:0,rel:0,fs:0,disablekb:1,enablejsapi:1,origin:'__GYP_APP_ORIGIN__',widget_referrer:'__GYP_APP_ORIGIN__'},events:{" +
+        "',playerVars:{playsinline:1,controls:1,rel:0,fs:1,disablekb:0,enablejsapi:1,origin:'__GYP_APP_ORIGIN__',widget_referrer:'__GYP_APP_ORIGIN__'},events:{" +
         "onReady:function(){console.log('GYP: YouTube player ready; muted='+ytPlayer.isMuted()+'; volume='+ytPlayer.getVolume());" +
         "console.log('GYP: iframe rect='+JSON.stringify(document.querySelector('iframe').getBoundingClientRect().toJSON()));}," +
         "onStateChange:function(e){console.log('GYP: player state='+e.data+'; muted='+ytPlayer.isMuted()+'; volume='+ytPlayer.getVolume());}," +
@@ -250,22 +249,5 @@ void youtube_android_eval_javascript(const Variant &java_wrapper, const Variant 
 #endif
 }
 
-String youtube_android_drain_diagnostics(const Variant &java_wrapper) {
-#ifdef ANDROID_ENABLED
-    Object *wrapper = as_object(java_wrapper);
-    String error;
-    Object *bridge = get_bridge(wrapper, error);
-    if (!bridge) return error.is_empty() ? String() : String("Android diagnostics bridge error: ") + error;
-    Variant result = bridge->call("drainDiagnostics");
-    error = java_exception(wrapper);
-    if (!error.is_empty()) {
-        clear_exception(wrapper);
-        return "Could not drain Android diagnostics: " + error;
-    }
-    return result.stringify();
-#else
-    return String();
-#endif
-}
 
 } // namespace godot
