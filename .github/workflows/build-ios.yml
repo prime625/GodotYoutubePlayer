@@ -9,7 +9,7 @@ permissions:
 jobs:
   build-ios:
     name: Build iOS ARM64 device library
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Checkout extension
         uses: actions/checkout@v4
