@@ -15,8 +15,6 @@ if platform == "android":
     library = env.SharedLibrary(target="bin/android/libgodot_youtube_player", source=sources)
 elif platform == "ios":
     # iOS needs shared/PIC object files for the final dynamic library.
-    # Use SharedObject explicitly; Object() creates static objects in the
-    # godot-cpp environment and SCons refuses to link those into a dylib.
     cpp_sources = env.SharedObject(source=Glob("src/*.cpp"))
 
     objcxx_env = env.Clone()
@@ -25,7 +23,14 @@ elif platform == "ios":
     objcxx_sources = objcxx_env.SharedObject(source=Glob("src/platforms/ios/*.mm"))
 
     sources = cpp_sources + objcxx_sources
-    env.Append(LINKFLAGS=["-framework", "UIKit", "-framework", "WebKit"])
+    # Explicitly link the Apple frameworks used by the Objective-C++ backend.
+    # Foundation provides NSString/NSThread; CoreGraphics provides CGRectZero.
+    env.Append(LINKFLAGS=[
+        "-framework", "Foundation",
+        "-framework", "CoreGraphics",
+        "-framework", "UIKit",
+        "-framework", "WebKit",
+    ])
     env.Replace(SHLIBSUFFIX=".dylib")
     library = env.SharedLibrary(target="bin/ios/libgodot_youtube_player", source=sources)
 else:
