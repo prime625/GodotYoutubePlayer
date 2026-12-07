@@ -3,13 +3,12 @@ package org.godotengine.godotyoutubeplayer;
 import android.app.Activity;
 import android.os.Build;
 import android.os.Process;
+import android.os.Looper;
 import android.os.IBinder;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Gravity;
-import android.view.SurfaceView;
-import android.view.TextureView;
 import android.view.WindowManager;
 import android.graphics.PixelFormat;
 import android.webkit.ConsoleMessage;
@@ -28,50 +27,18 @@ import java.util.WeakHashMap;
 
 /**
  * Source-level Android bridge. Compiled directly into the host APK; no AAR.
- * Diagnostic build: WebView navigation, HTTP, SSL and JavaScript-console
- * messages are written to Logcat with the GodotYouTubePlayer tag.
+ * Production bridge. Warnings and errors are written to Logcat with the
+ * GodotYouTubePlayer tag. Compiled directly into the host APK; no AAR.
  */
 public final class WebViewBridge {
     private static final String TAG = "GodotYouTubePlayer";
-    private static final StringBuilder DIAGNOSTICS = new StringBuilder();
-    private static final int MAX_DIAGNOSTIC_CHARS = 24000;
     private static boolean dataDirectoryConfigured = false;
     private static final Map<WebView, WindowManager> PANEL_WINDOWS = new WeakHashMap<>();
     private static final Map<WebView, WindowManager.LayoutParams> PANEL_PARAMS = new WeakHashMap<>();
 
+    // Keep production Logcat quiet while retaining actionable warnings/errors.
     private static void report(int priority, String message) {
-        Log.println(priority, TAG, message);
-        synchronized (DIAGNOSTICS) {
-            DIAGNOSTICS.append(message).append('\n');
-            if (DIAGNOSTICS.length() > MAX_DIAGNOSTIC_CHARS) {
-                DIAGNOSTICS.delete(0, DIAGNOSTICS.length() - MAX_DIAGNOSTIC_CHARS);
-            }
-        }
-    }
-
-    /** Called by the GDExtension to forward queued Java diagnostics to GDScript. */
-    public static String drainDiagnostics() {
-        synchronized (DIAGNOSTICS) {
-            String result = DIAGNOSTICS.toString();
-            DIAGNOSTICS.setLength(0);
-            return result;
-        }
-    }
-
-    private static void dumpViewTree(View view, String path, int depth) {
-        if (view == null || depth > 12) return;
-        String kind = view instanceof SurfaceView ? " [SurfaceView]" :
-                (view instanceof TextureView ? " [TextureView]" : "");
-        report(Log.INFO, "VIEWTREE " + path + " " + view.getClass().getName() + kind
-                + " size=" + view.getWidth() + "x" + view.getHeight()
-                + " visibility=" + view.getVisibility() + " alpha=" + view.getAlpha()
-                + " z=" + view.getZ() + " hardware=" + view.isHardwareAccelerated());
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                dumpViewTree(group.getChildAt(i), path + "/" + i, depth + 1);
-            }
-        }
+        if (priority >= Log.WARN) Log.println(priority, TAG, message);
     }
 
     private static WindowManager.LayoutParams makePanelParams(int width, int height, int x, int y, IBinder token) {
@@ -79,7 +46,6 @@ public final class WebViewBridge {
                 Math.max(1, width), Math.max(1, height),
                 WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
@@ -164,10 +130,13 @@ public final class WebViewBridge {
         view.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(ConsoleMessage message) {
-                String line = "JS " + message.messageLevel() + ": " + message.message()
-                        + " (" + message.sourceId() + ":" + message.lineNumber() + ")";
-                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) report(Log.ERROR, line);
-                else report(Log.INFO, line);
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                        || message.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
+                    String line = "JS " + message.messageLevel() + ": " + message.message()
+                            + " (" + message.sourceId() + ":" + message.lineNumber() + ")";
+                    report(message.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                            ? Log.ERROR : Log.WARN, line);
+                }
                 return true;
             }
         });
@@ -300,22 +269,36 @@ public final class WebViewBridge {
 
     public static void remove(Activity activity, WebView view) {
         if (view == null) return;
-        report(Log.INFO, "Removing WebView");
+        Runnable cleanup = () -> removeOnUiThread(view);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup.run();
+        } else if (activity != null) {
+            activity.runOnUiThread(cleanup);
+        } else {
+            view.post(cleanup);
+        }
+    }
+
+    private static void removeOnUiThread(WebView view) {
         WindowManager manager;
         synchronized (PANEL_WINDOWS) {
             manager = PANEL_WINDOWS.remove(view);
             PANEL_PARAMS.remove(view);
         }
-        if (manager != null) {
-            try { manager.removeViewImmediate(view); }
-            catch (Throwable error) { report(Log.WARN, "Panel remove failed: " + error); }
-        } else {
-            ViewParentRemoval.removeFromParent(view);
+        try {
+            if (manager != null) manager.removeViewImmediate(view);
+            else ViewParentRemoval.removeFromParent(view);
+        } catch (Throwable error) {
+            report(Log.WARN, "WebView detach failed: " + error);
         }
-        view.stopLoading();
-        view.loadUrl("about:blank");
-        view.removeAllViews();
-        view.destroy();
+        try {
+            view.stopLoading();
+            view.loadUrl("about:blank");
+            view.removeAllViews();
+            view.destroy();
+        } catch (Throwable error) {
+            report(Log.WARN, "WebView destruction failed: " + error);
+        }
     }
 
     public static void loadHtml(WebView view, String html) {
