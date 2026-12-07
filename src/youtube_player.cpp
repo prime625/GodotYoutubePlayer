@@ -43,20 +43,15 @@ void YouTubePlayer::_bind_methods() {
 
 void YouTubePlayer::_notification(int p_what) {
     if (p_what == NOTIFICATION_READY) {
-        _debug("YouTubePlayer: node is ready.");
 #ifdef ANDROID_ENABLED
-        _debug("Platform: Android. Checking AndroidRuntime and JavaClassWrapper...");
         if (!is_available()) {
-            const String message = "Android bridge unavailable: AndroidRuntime / JavaClassWrapper singleton missing. The Java WebView cannot run in this editor session unless its Android build includes the bridge.";
-            _debug(message);
+            const String message = "Android bridge unavailable: AndroidRuntime / JavaClassWrapper singleton missing.";
             call_deferred("emit_signal", StringName("player_error"), message);
             return;
         }
-        _debug("Android singletons found. Requesting WebView creation on UI thread...");
         _dispatch_to_ui("_android_create_view");
 #else
-        _debug("Platform: non-Android. Native Android WebView is unavailable in this run.");
-        _debug("This is expected when running the project on desktop/editor without an Android export.");
+        // The native WebView backend is currently Android-only.
 #endif
     } else if (p_what == NOTIFICATION_APPLICATION_PAUSED) {
 #ifdef ANDROID_ENABLED
@@ -68,38 +63,33 @@ void YouTubePlayer::_notification(int p_what) {
 #endif
     } else if (p_what == NOTIFICATION_PREDELETE) {
 #ifdef ANDROID_ENABLED
-        if (created) _dispatch_to_ui("_android_remove_view");
+        // Java's remove() method safely transfers cleanup to Android's UI
+        // thread and captures the WebView before this Object is destroyed.
+        if (created) {
+            youtube_android_remove_webview(activity, java_wrapper, decor_view, web_view);
+            web_view = Variant();
+            created = false;
+            player_ready = false;
+        }
 #endif
     }
 }
 
-void YouTubePlayer::_process(double p_delta) {
+void YouTubePlayer::_process(double) {
 #ifdef ANDROID_ENABLED
-    if (created) {
-        diagnostic_poll_elapsed += p_delta;
-        if (diagnostic_poll_elapsed >= 0.25) {
-            diagnostic_poll_elapsed = 0.0;
-            String queued = youtube_android_drain_diagnostics(java_wrapper);
-            if (!queued.is_empty()) {
-                PackedStringArray messages = queued.split("\n");
-                for (int i = 0; i < messages.size(); i++) {
-                    if (!messages[i].strip_edges().is_empty()) _debug(messages[i]);
-                }
-            }
-        }
-    }
     if (created && is_inside_tree()) {
-        Rect2 current = get_global_rect();
-        Vector2 current_viewport_size = get_viewport()->get_visible_rect().size;
-        if (current != last_rect || current_viewport_size != last_viewport_size) {
+        const Rect2 current = get_global_rect();
+        const Vector2 current_viewport_size = get_viewport()->get_visible_rect().size;
+        const bool effective_visible = requested_visible && is_visible_in_tree()
+                && current.size.x > 0.0 && current.size.y > 0.0;
+        if (current != last_rect || current_viewport_size != last_viewport_size
+                || effective_visible != last_applied_visible) {
             last_rect = current;
             last_viewport_size = current_viewport_size;
+            last_applied_visible = effective_visible;
             pending_android_rect = current;
             pending_android_viewport_size = current_viewport_size;
-            Vector2 visible_size = pending_android_viewport_size;
-            _debug("WebView layout changed: x=" + String::num(current.position.x) + " y=" + String::num(current.position.y)
-                    + " width=" + String::num(current.size.x) + " height=" + String::num(current.size.y)
-                    + "; viewport=" + String::num(visible_size.x) + "x" + String::num(visible_size.y));
+            pending_android_visible = effective_visible;
             _dispatch_to_ui("_android_apply_pending_rect");
         }
     }
@@ -115,8 +105,8 @@ bool YouTubePlayer::is_available() const {
 }
 
 void YouTubePlayer::_debug(const String &p_message) {
-    // Defer so a parent scene can connect in its _ready() before the first
-    // child READY notification reaches the visible diagnostic Label.
+    // Kept as a compatibility signal for applications that opt into
+    // development diagnostics.
     call_deferred("emit_signal", StringName("debug_message"), p_message);
 }
 
@@ -174,9 +164,12 @@ void YouTubePlayer::unmute() { _android_run_javascript("if(window.ytPlayer && yt
 void YouTubePlayer::set_player_visible(bool p_visible) {
     requested_visible = p_visible;
 #ifdef ANDROID_ENABLED
-    if (created) {
+    if (created && is_inside_tree()) {
         pending_android_rect = get_global_rect();
         pending_android_viewport_size = get_viewport()->get_visible_rect().size;
+        pending_android_visible = requested_visible && is_visible_in_tree()
+                && pending_android_rect.size.x > 0.0 && pending_android_rect.size.y > 0.0;
+        last_applied_visible = pending_android_visible;
         _dispatch_to_ui("_android_apply_pending_rect");
     }
 #endif
@@ -193,8 +186,6 @@ void YouTubePlayer::_android_create_view() {
         return;
     }
     created = true;
-    diagnostic_poll_elapsed = 0.0;
-    _debug("Native WebView created and attached. Java callbacks will be forwarded to the Status label.");
     last_rect = Rect2(-1, -1, -1, -1);
     last_viewport_size = Vector2(-1, -1);
     if (!video_id.is_empty()) _android_load_video(video_id);
@@ -204,7 +195,7 @@ void YouTubePlayer::_android_create_view() {
 
 void YouTubePlayer::_android_remove_view() {
 #ifdef ANDROID_ENABLED
-    youtube_android_remove_webview(decor_view, web_view);
+    youtube_android_remove_webview(activity, java_wrapper, decor_view, web_view);
     web_view = Variant(); decor_view = Variant(); frame_layout_params = Variant();
     created = false; player_ready = false;
 #endif
@@ -233,25 +224,21 @@ void YouTubePlayer::_android_apply_pending_rect() {
 #ifdef ANDROID_ENABLED
     const Rect2 rect = pending_android_rect;
     const Vector2 viewport_size = pending_android_viewport_size;
-    const bool visible = requested_visible;
-    _debug("Android UI thread applying stored rect: control=" + String::num(rect.position.x) + "," + String::num(rect.position.y)
-            + " " + String::num(rect.size.x) + "x" + String::num(rect.size.y)
-            + "; viewport=" + String::num(viewport_size.x) + "x" + String::num(viewport_size.y)
-            + "; visible=" + (visible ? "true" : "false"));
+    const bool visible = pending_android_visible;
     if (web_view.get_type() == Variant::OBJECT) {
-        _debug(youtube_android_set_rect(rect, viewport_size, java_wrapper, decor_view, web_view, frame_layout_params, visible));
-    } else {
-        _debug("Android rect sync failed: WebView object is not available.");
+        const String result = youtube_android_set_rect(rect, viewport_size, java_wrapper,
+                decor_view, web_view, frame_layout_params, visible);
+        if (result.begins_with("RECT SYNC failed") || result.begins_with("RECT SYNC skipped")) {
+            call_deferred("emit_signal", StringName("player_error"), result);
+        }
     }
 #endif
 }
 
 void YouTubePlayer::_android_load_video(const String &p_video_id) {
 #ifdef ANDROID_ENABLED
-    _debug("Preparing YouTube embed HTML for video " + p_video_id + "...");
     String html = youtube_android_make_embed_html(p_video_id);
     youtube_android_load_html(java_wrapper, web_view, html);
-    _debug("HTML load request sent. Waiting for WebView navigation and JavaScript console callbacks...");
 #endif
 }
 
