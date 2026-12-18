@@ -1,19 +1,19 @@
 extends Control
 
-@onready var player: YouTubePlayer = %YouTubePlayer
+var player: Object
+var selected_video_id := ""
+
+@onready var player_host: Control = %PlayerHost
 @onready var thumbnail_loader: YouTubeThumbnailLoader = %ThumbnailLoader
 @onready var thumbnail: TextureRect = %Thumbnail
 @onready var preview_area: Control = %PreviewArea
 @onready var video_area: Control = %VideoArea
 @onready var video_url: LineEdit = %VideoURL
 @onready var status: Label = %Status
-
-var selected_video_id := ""
+@onready var diagnostics_label: Label = %Diagnostics
 
 
 func _ready() -> void:
-	player.player_created.connect(_on_player_created)
-	player.player_error.connect(_on_player_error)
 	thumbnail_loader.thumbnail_loaded.connect(_on_thumbnail_loaded)
 	thumbnail_loader.thumbnail_failed.connect(_on_thumbnail_failed)
 
@@ -21,18 +21,49 @@ func _ready() -> void:
 	video_url.text_submitted.connect(func(_text: String): _load_preview())
 	%PlayVideo.pressed.connect(_play_video)
 	%BackToPreview.pressed.connect(_show_preview)
-	%Play.pressed.connect(player.play)
-	%Pause.pressed.connect(player.pause)
-	%Seek.value_changed.connect(func(value: float): player.seek(value))
-	%Volume.value_changed.connect(func(value: float): player.set_volume(roundi(value)))
+	%CheckNativeSupport.pressed.connect(_refresh_native_diagnostics)
+	%Play.pressed.connect(_play_native_player)
+	%Pause.pressed.connect(_pause_native_player)
+	%Seek.value_changed.connect(_seek_native_player)
+	%Volume.value_changed.connect(_set_native_volume)
 
+	_create_native_player()
 	video_area.hide()
 	%BackToPreview.hide()
 	%Play.hide()
 	%Pause.hide()
 	%Seek.hide()
 	%Volume.hide()
+	_refresh_native_diagnostics()
 	_load_preview()
+
+
+func _create_native_player() -> void:
+	# Instantiate dynamically so this demo can still start when the GDExtension
+	# library is missing or fails to load on the current mobile ABI.
+	if not ClassDB.class_exists("YouTubePlayer"):
+		player = null
+		status.text = "YouTubePlayer GDExtension class is not registered on this device. Check the native library and Android custom build."
+		return
+
+	var instance: Object = ClassDB.instantiate("YouTubePlayer")
+	if instance == null or not (instance is Control):
+		player = null
+		status.text = "The YouTubePlayer class exists, but Godot could not create its node instance."
+		return
+
+	player = instance
+	var player_node := player as Control
+	player_node.name = "YouTubePlayerRuntime"
+	player_node.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	player_host.add_child(player_node)
+
+	if player.has_signal("player_created"):
+		player.connect("player_created", _on_player_created)
+	if player.has_signal("player_error"):
+		player.connect("player_error", _on_player_error)
+	if player.has_signal("debug_message"):
+		player.connect("debug_message", _on_player_debug_message)
 
 
 func _load_preview() -> void:
@@ -72,6 +103,10 @@ func _play_video() -> void:
 	if selected_video_id.is_empty():
 		_load_preview()
 		return
+	if not is_instance_valid(player):
+		status.text = "Cannot play: the YouTubePlayer GDExtension is not loaded for this device."
+		_refresh_native_diagnostics()
+		return
 
 	preview_area.hide()
 	video_area.show()
@@ -81,14 +116,15 @@ func _play_video() -> void:
 	%Pause.show()
 	%Seek.show()
 	%Volume.show()
-	player.set_player_visible(true)
-	player.load_video(selected_video_id)
+	player.call("set_player_visible", true)
+	player.call("load_video", selected_video_id)
 	status.text = "Opening YouTube video..."
 
 
 func _show_preview() -> void:
-	player.pause()
-	player.set_player_visible(false)
+	if is_instance_valid(player):
+		player.call("pause")
+		player.call("set_player_visible", false)
 	video_area.hide()
 	preview_area.show()
 	%BackToPreview.hide()
@@ -100,9 +136,77 @@ func _show_preview() -> void:
 	status.text = "Thumbnail preview. Press Play Video to watch."
 
 
+func _play_native_player() -> void:
+	if is_instance_valid(player):
+		player.call("play")
+
+
+func _pause_native_player() -> void:
+	if is_instance_valid(player):
+		player.call("pause")
+
+
+func _seek_native_player(value: float) -> void:
+	if is_instance_valid(player):
+		player.call("seek", value)
+
+
+func _set_native_volume(value: float) -> void:
+	if is_instance_valid(player):
+		player.call("set_volume", roundi(value))
+
+
 func _on_player_created() -> void:
-	status.text = "Native YouTube player ready. Choose a video and press Play Video."
+	status.text = "Native WebView created. The YouTube embedded player is loading..."
+	_refresh_native_diagnostics()
 
 
 func _on_player_error(message: String) -> void:
 	status.text = "Player error: " + message
+	_refresh_native_diagnostics()
+
+
+func _on_player_debug_message(message: String) -> void:
+	status.text = "Native debug: " + message
+	_refresh_native_diagnostics()
+
+
+func _refresh_native_diagnostics() -> void:
+	var lines: PackedStringArray = PackedStringArray()
+	var extension_class_found := ClassDB.class_exists("YouTubePlayer")
+	lines.append("GDExtension class registered: " + _check_text(extension_class_found))
+
+	if not is_instance_valid(player):
+		lines.append("Native player instance: NOT CREATED")
+		lines.append("Check that the addon .gdextension file and matching device-ABI .so are installed.")
+		lines.append("Android also requires WebViewBridge.java in the custom Android build.")
+		diagnostics_label.text = "\n".join(lines)
+		return
+
+	if not player.has_method("get_diagnostics"):
+		lines.append("Native diagnostics API: NOT AVAILABLE (the installed .so may be outdated)")
+		diagnostics_label.text = "\n".join(lines)
+		return
+
+	var report: Dictionary = player.call("get_diagnostics")
+	lines.append("Native player instance: " + _check_text(bool(report.get("extension_instance", false))))
+	lines.append("Platform: " + String(report.get("platform", "Unknown")))
+	lines.append("Platform backend supported: " + _check_text(bool(report.get("platform_supported", false))))
+	lines.append("Native preflight checks: " + _check_text(bool(report.get("available", false))))
+
+	if String(report.get("platform", "")) == "Android":
+		lines.append("AndroidRuntime: " + _check_text(bool(report.get("android_runtime_singleton", false))))
+		lines.append("JavaClassWrapper: " + _check_text(bool(report.get("java_class_wrapper_singleton", false))))
+		lines.append("WebViewBridge Java class: " + _check_text(bool(report.get("webview_bridge_class", false))))
+		var bridge_error := String(report.get("webview_bridge_error", ""))
+		if not bridge_error.is_empty():
+			lines.append("Bridge detail: " + bridge_error)
+	elif String(report.get("platform", "")) == "iOS":
+		lines.append("WKWebView backend compiled: " + _check_text(bool(report.get("ios_webkit_backend_compiled", false))))
+
+	lines.append("Native WebView created: " + _check_text(bool(report.get("webview_created", false))))
+	diagnostics_label.text = "\n".join(lines)
+
+
+func _check_text(value: bool) -> String:
+	return "OK" if value else "NOT DETECTED"

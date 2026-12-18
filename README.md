@@ -26,6 +26,14 @@ The addon includes `YouTubeThumbnailLoader`, a GDScript helper that accepts a Yo
 
 Set `youtube_data_api_key` on the demo's `ThumbnailLoader` node. Create a Google Cloud project, enable YouTube Data API v3, and create an API key. Restrict the key to the YouTube Data API and to your Android package/signing certificate (and iOS bundle ID where applicable). For Android exports, enable the Internet permission so `HTTPRequest` can retrieve the thumbnail and WebView can load the embedded player. Display clear YouTube branding next to thumbnail content and follow the current YouTube branding guidelines.
 
+## Mobile runtime diagnostics
+
+The mobile diagnostics milestone adds a runtime test screen to the demo and native inspection methods to `YouTubePlayer`.
+
+The `YouTubePlayer` node exposes `get_platform_name()`, `is_available()`, and `get_diagnostics()`. The demo's **Check Native Mobile Support** button reports whether the native extension instance is running, which platform backend was compiled, whether Android's `AndroidRuntime` and `JavaClassWrapper` singletons are present, and whether the custom `WebViewBridge` Java class can be resolved. `webview_created` becomes true only after the native WebView has actually been created.
+
+These checks are deliberately separate: an Android `.so` can load successfully while the Java bridge is missing from the APK. Also, a created WebView does not by itself prove that YouTube's iframe player has finished loading. For a real Android test, install the packaged addon libraries for the device ABI and compile `WebViewBridge.java` into the host app using Godot's custom Android build. The demo status changes to **Native WebView created** after that native creation signal.
+
 ## Mobile build / installation notes
 
 - The source archive does not contain the compiled GDExtension libraries. The Android workflow builds four Android ABIs and packages the `.so` files as a GitHub Actions artifact; install that packaged addon, not only this source archive.

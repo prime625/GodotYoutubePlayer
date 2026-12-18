@@ -66,7 +66,7 @@ offset_right = 696.0
 offset_bottom = 558.0
 color = Color(0.0, 0.0, 0.0, 1)
 
-[node name="YouTubePlayer" type="YouTubePlayer" parent="VideoArea"]
+[node name="PlayerHost" type="Control" parent="VideoArea"]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 15
@@ -134,9 +134,26 @@ unique_name_in_owner = true
 offset_left = 24.0
 offset_top = 900.0
 offset_right = 696.0
-offset_bottom = 1000.0
+offset_bottom = 980.0
 autowrap_mode = 3
 text = "Add a YouTube Data API v3 key to ThumbnailLoader, then load a video thumbnail."
+
+[node name="CheckNativeSupport" type="Button" parent="."]
+unique_name_in_owner = true
+offset_left = 24.0
+offset_top = 994.0
+offset_right = 696.0
+offset_bottom = 1050.0
+text = "Check Native Mobile Support"
+
+[node name="Diagnostics" type="Label" parent="."]
+unique_name_in_owner = true
+offset_left = 24.0
+offset_top = 1062.0
+offset_right = 696.0
+offset_bottom = 1260.0
+autowrap_mode = 3
+text = "Native extension diagnostics have not run yet."
 
 [node name="ThumbnailLoader" type="Node" parent="."]
 unique_name_in_owner = true

@@ -42,10 +42,40 @@ Object *get_bridge(Object *wrapper, String &error) {
 
 namespace godot {
 
+Dictionary youtube_android_get_diagnostics() {
+    Dictionary diagnostics;
+    diagnostics["android_runtime_singleton"] = false;
+    diagnostics["java_class_wrapper_singleton"] = false;
+    diagnostics["webview_bridge_class"] = false;
+    diagnostics["webview_bridge_error"] = "";
+#ifdef ANDROID_ENABLED
+    Engine *engine = Engine::get_singleton();
+    const bool has_runtime = engine && engine->has_singleton("AndroidRuntime");
+    const bool has_wrapper = engine && engine->has_singleton("JavaClassWrapper");
+    diagnostics["android_runtime_singleton"] = has_runtime;
+    diagnostics["java_class_wrapper_singleton"] = has_wrapper;
+
+    if (has_wrapper) {
+        Object *wrapper = engine->get_singleton("JavaClassWrapper");
+        String error;
+        Object *bridge = get_bridge(wrapper, error);
+        diagnostics["webview_bridge_class"] = bridge != nullptr && error.is_empty();
+        diagnostics["webview_bridge_error"] = error;
+        // JavaClassWrapper keeps the last Java exception until it is read.
+        clear_exception(wrapper);
+    } else {
+        diagnostics["webview_bridge_error"] = "JavaClassWrapper singleton is missing.";
+    }
+#endif
+    return diagnostics;
+}
+
 bool youtube_android_is_available() {
 #ifdef ANDROID_ENABLED
-    Engine *e = Engine::get_singleton();
-    return e->has_singleton("JavaClassWrapper") && e->has_singleton("AndroidRuntime");
+    const Dictionary diagnostics = youtube_android_get_diagnostics();
+    return bool(diagnostics.get("android_runtime_singleton", false))
+            && bool(diagnostics.get("java_class_wrapper_singleton", false))
+            && bool(diagnostics.get("webview_bridge_class", false));
 #else
     return false;
 #endif

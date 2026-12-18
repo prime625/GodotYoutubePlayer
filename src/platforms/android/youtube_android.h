@@ -10,6 +10,7 @@
 namespace godot {
 class Control;
 bool youtube_android_is_available();
+Dictionary youtube_android_get_diagnostics();
 Dictionary youtube_android_create_webview(Control *p_control, Variant &r_activity, Variant &r_java_wrapper, Variant &r_decor_view, Variant &r_web_view, Variant &r_layout_params);
 void youtube_android_remove_webview(const Variant &p_activity, const Variant &p_java_wrapper,
                                     const Variant &p_decor_view, const Variant &p_web_view);

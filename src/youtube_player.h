@@ -3,6 +3,7 @@
 
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/rect2.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/string.hpp>
@@ -56,6 +57,8 @@ public:
     ~YouTubePlayer();
 
     bool is_available() const;
+    String get_platform_name() const;
+    Dictionary get_diagnostics() const;
     void load_video(const String &p_video_id);
     void play();
     void pause();

@@ -20,6 +20,8 @@ YouTubePlayer::~YouTubePlayer() = default;
 
 void YouTubePlayer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_available"), &YouTubePlayer::is_available);
+    ClassDB::bind_method(D_METHOD("get_platform_name"), &YouTubePlayer::get_platform_name);
+    ClassDB::bind_method(D_METHOD("get_diagnostics"), &YouTubePlayer::get_diagnostics);
     ClassDB::bind_method(D_METHOD("load_video", "video_id"), &YouTubePlayer::load_video);
     ClassDB::bind_method(D_METHOD("play"), &YouTubePlayer::play);
     ClassDB::bind_method(D_METHOD("pause"), &YouTubePlayer::pause);
@@ -48,7 +50,7 @@ void YouTubePlayer::_notification(int p_what) {
     if (p_what == NOTIFICATION_READY) {
 #ifdef ANDROID_ENABLED
         if (!is_available()) {
-            const String message = "Android bridge unavailable: AndroidRuntime / JavaClassWrapper singleton missing.";
+            const String message = "Android player prerequisites are missing. Call get_diagnostics() for details; confirm the WebViewBridge.java class is compiled into the Android app.";
             call_deferred("emit_signal", StringName("player_error"), message);
             return;
         }
@@ -127,6 +129,39 @@ bool YouTubePlayer::is_available() const {
 #else
     return false;
 #endif
+}
+
+String YouTubePlayer::get_platform_name() const {
+#ifdef ANDROID_ENABLED
+    return "Android";
+#elif defined(IOS_ENABLED)
+    return "iOS";
+#else
+    return "Unsupported";
+#endif
+}
+
+Dictionary YouTubePlayer::get_diagnostics() const {
+    Dictionary diagnostics;
+    diagnostics["extension_instance"] = true;
+    diagnostics["platform"] = get_platform_name();
+    diagnostics["platform_supported"] = false;
+    diagnostics["webview_created"] = created;
+
+#ifdef ANDROID_ENABLED
+    diagnostics["platform_supported"] = true;
+    const Dictionary android = youtube_android_get_diagnostics();
+    diagnostics["android_runtime_singleton"] = android.get("android_runtime_singleton", false);
+    diagnostics["java_class_wrapper_singleton"] = android.get("java_class_wrapper_singleton", false);
+    diagnostics["webview_bridge_class"] = android.get("webview_bridge_class", false);
+    diagnostics["webview_bridge_error"] = android.get("webview_bridge_error", "");
+#elif defined(IOS_ENABLED)
+    diagnostics["platform_supported"] = true;
+    diagnostics["ios_webkit_backend_compiled"] = true;
+#endif
+
+    diagnostics["available"] = is_available();
+    return diagnostics;
 }
 
 void YouTubePlayer::_debug(const String &p_message) {
