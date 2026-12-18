@@ -18,6 +18,12 @@ private:
     String video_id;
     bool created = false;
     bool player_ready = false;
+    int playback_state = -2; // -2 = no snapshot received; YouTube states are -1, 0..5.
+    double playback_current_time = 0.0;
+    double playback_duration = 0.0;
+    double playback_poll_accumulator = 0.0;
+    double playback_progress_accumulator = 0.0;
+    int last_reported_error_code = 0;
     Rect2 last_rect;
     Vector2 last_viewport_size;
     // Store the latest layout on the Godot thread, then let the Android UI
@@ -45,6 +51,8 @@ private:
     bool last_applied_visible = false;
     void _dispatch_to_ui(const StringName &p_method, const Array &p_args = Array());
     void _debug(const String &p_message);
+    void _poll_playback_status();
+    void _reset_playback_status();
 
 protected:
     static void _bind_methods();
@@ -59,6 +67,10 @@ public:
     bool is_available() const;
     String get_platform_name() const;
     Dictionary get_diagnostics() const;
+    int get_playback_state() const;
+    double get_current_time() const;
+    double get_duration() const;
+    bool is_player_ready() const;
     void load_video(const String &p_video_id);
     void play();
     void pause();

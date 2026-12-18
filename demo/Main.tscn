@@ -109,6 +109,15 @@ offset_right = 312.0
 offset_bottom = 718.0
 text = "Pause"
 
+[node name="PlaybackInfo" type="Label" parent="."]
+unique_name_in_owner = true
+offset_left = 328.0
+offset_top = 662.0
+offset_right = 696.0
+offset_bottom = 718.0
+autowrap_mode = 3
+text = "Waiting for playback information..."
+
 [node name="Seek" type="HSlider" parent="."]
 unique_name_in_owner = true
 visible = false

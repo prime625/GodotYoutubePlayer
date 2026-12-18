@@ -244,17 +244,26 @@ String youtube_android_make_embed_html(const String &video_id) {
         "</style></head><body>" +
         "<div id='player'></div><script>" +
         "console.log('GYP: embed document loaded; href='+window.location.href+'; referrer='+document.referrer+'; video=" + safe_id + "');" +
-        "window.onerror=function(message,source,line,column,error){console.error('GYP JS error: '+message+' at '+source+':'+line+':'+column);};" +
-        "var ytPlayer;function onYouTubeIframeAPIReady(){console.log('GYP: YouTube iframe API ready');" +
+        "var ytPlayer;window.__gypState=-2;window.__gypReady=0;window.__gypErrorCode=0;window.__gypErrorMessage='';" +
+        "function gypEncode(value){try{var encoded=encodeURIComponent(value||'');return encoded.length?encoded:'-';}catch(e){return '-';}}" +
+        "function gypSendPlaybackSnapshot(){var p=window.ytPlayer,s=-2,c=0,d=0,v=100,m=0;" +
+        "try{if(p){s=p.getPlayerState();c=p.getCurrentTime();d=p.getDuration();v=p.getVolume();m=p.isMuted()?1:0;}}catch(e){}" +
+        "window.__gypState=s;var payload=[s,Number(c||0).toFixed(3),Number(d||0).toFixed(3),v,m,window.__gypErrorCode,window.__gypReady,gypEncode(window.__gypErrorMessage)].join('|');" +
+        "try{if(window.GodotYouTubeNative&&GodotYouTubeNative.onPlaybackUpdate)GodotYouTubeNative.onPlaybackUpdate(payload);}catch(e){}" +
+        "try{if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.godotYouTube)window.webkit.messageHandlers.godotYouTube.postMessage(payload);}catch(e){}" +
+        "}" +
+        "function gypReportError(code,message){window.__gypErrorCode=Number(code)||-1;window.__gypErrorMessage=String(message||'');console.error('GYP playback error '+window.__gypErrorCode+': '+window.__gypErrorMessage);gypSendPlaybackSnapshot();}" +
+        "window.onerror=function(message,source,line,column,error){gypReportError(-1,String(message)+' at '+source+':'+line+':'+column);};" +
+        "function onYouTubeIframeAPIReady(){console.log('GYP: YouTube iframe API ready');" +
         "ytPlayer=new YT.Player('player',{width:'100%',height:'100%',videoId:'" + safe_id +
         "',playerVars:{playsinline:1,controls:1,rel:0,fs:1,disablekb:0,enablejsapi:1,origin:'__GYP_APP_ORIGIN__',widget_referrer:'__GYP_APP_ORIGIN__'},events:{" +
-        "onReady:function(){console.log('GYP: YouTube player ready; muted='+ytPlayer.isMuted()+'; volume='+ytPlayer.getVolume());" +
-        "console.log('GYP: iframe rect='+JSON.stringify(document.querySelector('iframe').getBoundingClientRect().toJSON()));}," +
-        "onStateChange:function(e){console.log('GYP: player state='+e.data+'; muted='+ytPlayer.isMuted()+'; volume='+ytPlayer.getVolume());}," +
-        "onError:function(e){console.error('GYP: YouTube player error='+e.data);}" +
-        "}});} " +
-        "setTimeout(function(){if(!window.YT||!YT.Player)console.error('GYP: YouTube iframe API did not become ready within 15 seconds');},15000);" +
-        "</script><script src='https://www.youtube.com/iframe_api' onerror='console.error(\"GYP: failed to load iframe_api script\")'></script></body></html>";
+        "onReady:function(){window.__gypReady=1;console.log('GYP: YouTube player ready');gypSendPlaybackSnapshot();}," +
+        "onStateChange:function(e){gypSendPlaybackSnapshot();}," +
+        "onError:function(e){gypReportError(e.data,'');},onAutoplayBlocked:function(){gypReportError(-3,'The embedded player blocked scripted playback. Tap Play inside the YouTube player.');}" +
+        "}});}" +
+        "setInterval(gypSendPlaybackSnapshot,500);" +
+        "setTimeout(function(){if(!window.YT||!YT.Player)gypReportError(-1,'YouTube IFrame Player API did not load within 15 seconds');},15000);" +
+        "</script><script src='https://www.youtube.com/iframe_api' onerror='gypReportError(-1,\"Failed to load the YouTube IFrame Player API script\")'></script></body></html>";
 }
 
 void youtube_android_load_html(const Variant &java_wrapper, const Variant &web_view, const String &html) {
@@ -276,6 +285,25 @@ void youtube_android_eval_javascript(const Variant &java_wrapper, const Variant 
     if (!bridge || !as_object(web_view)) return;
     bridge->call("evaluate", web_view, script);
     clear_exception(wrapper);
+#endif
+}
+
+String youtube_android_get_playback_snapshot(const Variant &java_wrapper, const Variant &web_view) {
+#ifdef ANDROID_ENABLED
+    Object *wrapper = as_object(java_wrapper);
+    String error;
+    Object *bridge = get_bridge(wrapper, error);
+    if (!bridge || !as_object(web_view)) return String();
+    Variant result = bridge->call("getPlaybackSnapshot", web_view);
+    error = java_exception(wrapper);
+    if (!error.is_empty()) {
+        clear_exception(wrapper);
+        return String();
+    }
+    if (result.get_type() != Variant::STRING) return String();
+    return String(result);
+#else
+    return String();
 #endif
 }
 

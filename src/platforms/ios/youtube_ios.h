@@ -9,6 +9,7 @@ void youtube_ios_remove_webview(void *p_web_view);
 void youtube_ios_set_rect(void *p_web_view, const Rect2 &p_rect, const Vector2 &p_viewport_size, bool p_visible);
 void youtube_ios_load_video(void *p_web_view, const String &p_video_id);
 void youtube_ios_eval_javascript(void *p_web_view, const String &p_script);
+String youtube_ios_get_playback_snapshot(void *p_web_view);
 void youtube_ios_pause(void *p_web_view);
 void youtube_ios_resume(void *p_web_view);
 }

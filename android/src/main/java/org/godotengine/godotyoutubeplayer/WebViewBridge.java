@@ -15,6 +15,7 @@ import android.webkit.ConsoleMessage;
 import android.webkit.SslErrorHandler;
 import android.net.http.SslError;
 import android.webkit.WebChromeClient;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -24,6 +25,7 @@ import android.widget.FrameLayout;
 
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Source-level Android bridge. Compiled directly into the host APK; no AAR.
@@ -35,6 +37,23 @@ public final class WebViewBridge {
     private static boolean dataDirectoryConfigured = false;
     private static final Map<WebView, WindowManager> PANEL_WINDOWS = new WeakHashMap<>();
     private static final Map<WebView, WindowManager.LayoutParams> PANEL_PARAMS = new WeakHashMap<>();
+    private static final Map<WebView, PlaybackReporter> PLAYBACK_REPORTERS = new WeakHashMap<>();
+    private static final Map<WebView, Integer> RECT_REQUESTS = new WeakHashMap<>();
+    private static final Map<WebView, Integer> LIFECYCLE_REQUESTS = new WeakHashMap<>();
+    private static final String EMPTY_PLAYBACK_SNAPSHOT = "-2|0|0|100|0|0|0|-";
+
+    /** Receives only a compact text snapshot from the embedded YouTube page. */
+    public static final class PlaybackReporter {
+        private volatile String snapshot = EMPTY_PLAYBACK_SNAPSHOT;
+
+        @JavascriptInterface
+        public void onPlaybackUpdate(String value) {
+            if (value != null && value.length() <= 4096) snapshot = value;
+        }
+
+        String getSnapshot() { return snapshot; }
+        void reset() { snapshot = EMPTY_PLAYBACK_SNAPSHOT; }
+    }
 
     // Keep production Logcat quiet while retaining actionable warnings/errors.
     private static void report(int priority, String message) {
@@ -59,6 +78,21 @@ public final class WebViewBridge {
 
     private WebViewBridge() {}
 
+    private static int nextRequest(Map<WebView, Integer> requests, WebView view) {
+        synchronized (requests) {
+            int next = requests.containsKey(view) ? requests.get(view) + 1 : 1;
+            requests.put(view, next);
+            return next;
+        }
+    }
+
+    private static boolean isCurrentRequest(Map<WebView, Integer> requests, WebView view, int request) {
+        synchronized (requests) {
+            Integer current = requests.get(view);
+            return current != null && current == request;
+        }
+    }
+
     public static WebView create(Activity activity) {
         if (activity == null) throw new IllegalArgumentException("Activity is null");
 
@@ -73,6 +107,11 @@ public final class WebViewBridge {
 
         report(Log.INFO, "Creating WebView. SDK=" + Build.VERSION.SDK_INT + ", pid=" + Process.myPid());
         WebView view = new WebView(activity);
+        PlaybackReporter reporter = new PlaybackReporter();
+        view.addJavascriptInterface(reporter, "GodotYouTubeNative");
+        synchronized (PLAYBACK_REPORTERS) {
+            PLAYBACK_REPORTERS.put(view, reporter);
+        }
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -179,6 +218,29 @@ public final class WebViewBridge {
 
     public static void setRect(Activity activity, WebView view,
                                int x, int y, int width, int height, boolean visible) {
+        if (activity == null || view == null) {
+            report(Log.ERROR, "SET_RECT aborted: activity or WebView is null");
+            return;
+        }
+        int request = nextRequest(RECT_REQUESTS, view);
+        if (!visible) {
+            // Do not hide an active embedded player before its pause command
+            // has reached the JavaScript player. The fallback prevents a
+            // broken/blocked callback from leaving the overlay visible.
+            pausePlayerThen(view, () -> {
+                if (isCurrentRequest(RECT_REQUESTS, view, request)) {
+                    setRectNow(activity, view, x, y, width, height, false);
+                }
+            });
+            return;
+        }
+        if (isCurrentRequest(RECT_REQUESTS, view, request)) {
+            setRectNow(activity, view, x, y, width, height, true);
+        }
+    }
+
+    private static void setRectNow(Activity activity, WebView view,
+                                   int x, int y, int width, int height, boolean visible) {
         report(Log.INFO, "SET_RECT enter: activity=" + (activity != null)
                 + " view=" + (view != null) + " x=" + x + " y=" + y
                 + " width=" + width + " height=" + height + " visible=" + visible
@@ -255,13 +317,35 @@ public final class WebViewBridge {
 
     public static void pause(WebView view) {
         if (view == null) return;
-        try { view.onPause(); } catch (Throwable error) {
-            report(Log.WARN, "WebView pause failed: " + error);
+        int request = nextRequest(LIFECYCLE_REQUESTS, view);
+        pausePlayerThen(view, () -> {
+            if (isCurrentRequest(LIFECYCLE_REQUESTS, view, request)) {
+                try { view.onPause(); } catch (Throwable error) {
+                    report(Log.WARN, "WebView pause failed: " + error);
+                }
+            }
+        });
+    }
+
+    private static void pausePlayerThen(WebView view, Runnable afterPause) {
+        AtomicBoolean completed = new AtomicBoolean(false);
+        Runnable finish = () -> {
+            if (completed.compareAndSet(false, true)) afterPause.run();
+        };
+        try {
+            view.evaluateJavascript(
+                    "if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();",
+                    ignored -> finish.run());
+            view.postDelayed(finish, 250);
+        } catch (Throwable error) {
+            report(Log.WARN, "Could not pause embedded player before lifecycle/visibility change: " + error);
+            finish.run();
         }
     }
 
     public static void resume(WebView view) {
         if (view == null) return;
+        nextRequest(LIFECYCLE_REQUESTS, view); // Invalidates any delayed pause callback.
         try { view.onResume(); } catch (Throwable error) {
             report(Log.WARN, "WebView resume failed: " + error);
         }
@@ -285,7 +369,13 @@ public final class WebViewBridge {
             manager = PANEL_WINDOWS.remove(view);
             PANEL_PARAMS.remove(view);
         }
+        synchronized (PLAYBACK_REPORTERS) {
+            PLAYBACK_REPORTERS.remove(view);
+        }
+        synchronized (RECT_REQUESTS) { RECT_REQUESTS.remove(view); }
+        synchronized (LIFECYCLE_REQUESTS) { LIFECYCLE_REQUESTS.remove(view); }
         try {
+            view.removeJavascriptInterface("GodotYouTubeNative");
             if (manager != null) manager.removeViewImmediate(view);
             else ViewParentRemoval.removeFromParent(view);
         } catch (Throwable error) {
@@ -303,6 +393,10 @@ public final class WebViewBridge {
 
     public static void loadHtml(WebView view, String html) {
         if (view == null) return;
+        synchronized (PLAYBACK_REPORTERS) {
+            PlaybackReporter reporter = PLAYBACK_REPORTERS.get(view);
+            if (reporter != null) reporter.reset();
+        }
         String appOrigin = "https://" + view.getContext().getPackageName();
         String appBaseUrl = appOrigin + "/";
         String preparedHtml = html == null ? "" : html.replace("__GYP_APP_ORIGIN__", appOrigin);
@@ -317,6 +411,14 @@ public final class WebViewBridge {
     public static void evaluate(WebView view, String script) {
         if (view == null) return;
         view.evaluateJavascript(script, null);
+    }
+
+    public static String getPlaybackSnapshot(WebView view) {
+        if (view == null) return EMPTY_PLAYBACK_SNAPSHOT;
+        synchronized (PLAYBACK_REPORTERS) {
+            PlaybackReporter reporter = PLAYBACK_REPORTERS.get(view);
+            return reporter == null ? EMPTY_PLAYBACK_SNAPSHOT : reporter.getSnapshot();
+        }
     }
 
     private static final class ViewParentRemoval {

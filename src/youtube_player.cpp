@@ -8,6 +8,7 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/variant/callable.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
 
 using namespace godot;
 
@@ -22,6 +23,10 @@ void YouTubePlayer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_available"), &YouTubePlayer::is_available);
     ClassDB::bind_method(D_METHOD("get_platform_name"), &YouTubePlayer::get_platform_name);
     ClassDB::bind_method(D_METHOD("get_diagnostics"), &YouTubePlayer::get_diagnostics);
+    ClassDB::bind_method(D_METHOD("get_playback_state"), &YouTubePlayer::get_playback_state);
+    ClassDB::bind_method(D_METHOD("get_current_time"), &YouTubePlayer::get_current_time);
+    ClassDB::bind_method(D_METHOD("get_duration"), &YouTubePlayer::get_duration);
+    ClassDB::bind_method(D_METHOD("is_player_ready"), &YouTubePlayer::is_player_ready);
     ClassDB::bind_method(D_METHOD("load_video", "video_id"), &YouTubePlayer::load_video);
     ClassDB::bind_method(D_METHOD("play"), &YouTubePlayer::play);
     ClassDB::bind_method(D_METHOD("pause"), &YouTubePlayer::pause);
@@ -44,6 +49,14 @@ void YouTubePlayer::_bind_methods() {
     ADD_SIGNAL(MethodInfo("video_requested", PropertyInfo(Variant::STRING, "video_id")));
     ADD_SIGNAL(MethodInfo("player_error", PropertyInfo(Variant::STRING, "message")));
     ADD_SIGNAL(MethodInfo("debug_message", PropertyInfo(Variant::STRING, "message")));
+    ADD_SIGNAL(MethodInfo("playback_ready", PropertyInfo(Variant::FLOAT, "duration")));
+    ADD_SIGNAL(MethodInfo("playback_state_changed", PropertyInfo(Variant::INT, "state")));
+    ADD_SIGNAL(MethodInfo("playback_progress",
+            PropertyInfo(Variant::FLOAT, "current_time"),
+            PropertyInfo(Variant::FLOAT, "duration")));
+    ADD_SIGNAL(MethodInfo("playback_error",
+            PropertyInfo(Variant::INT, "code"),
+            PropertyInfo(Variant::STRING, "message")));
 }
 
 void YouTubePlayer::_notification(int p_what) {
@@ -76,10 +89,35 @@ void YouTubePlayer::_notification(int p_what) {
 #endif
     } else if (p_what == NOTIFICATION_APPLICATION_RESUMED) {
 #ifdef ANDROID_ENABLED
-        if (created) _dispatch_to_ui("_android_resume_view");
+        if (created) {
+            _dispatch_to_ui("_android_resume_view");
+            last_rect = Rect2(-1, -1, -1, -1);
+            last_viewport_size = Vector2(-1, -1);
+            last_applied_visible = false;
+        }
 #elif defined(IOS_ENABLED)
-        if (created) youtube_ios_resume(ios_web_view);
+        if (created) {
+            youtube_ios_resume(ios_web_view);
+            last_rect = Rect2(-1, -1, -1, -1);
+            last_viewport_size = Vector2(-1, -1);
+            last_applied_visible = false;
+        }
 #endif
+    } else if (p_what == NOTIFICATION_EXIT_TREE) {
+        // A native WebView is a sibling/overlay of Godot's rendered content.
+        // Explicitly hide it when this Control leaves the scene tree.
+        if (created) {
+            pause();
+#ifdef ANDROID_ENABLED
+            pending_android_rect = last_rect;
+            pending_android_viewport_size = last_viewport_size;
+            pending_android_visible = false;
+            _dispatch_to_ui("_android_apply_pending_rect");
+#elif defined(IOS_ENABLED)
+            youtube_ios_set_rect(ios_web_view, last_rect, last_viewport_size, false);
+#endif
+            last_applied_visible = false;
+        }
     } else if (p_what == NOTIFICATION_PREDELETE) {
 #ifdef ANDROID_ENABLED
         // Java's remove() method safely transfers cleanup to Android's UI thread.
@@ -87,17 +125,26 @@ void YouTubePlayer::_notification(int p_what) {
         web_view = Variant();
         created = false;
         player_ready = false;
+        _reset_playback_status();
 #elif defined(IOS_ENABLED)
         if (ios_web_view) youtube_ios_remove_webview(ios_web_view);
         ios_web_view = nullptr;
         created = false;
         player_ready = false;
+        _reset_playback_status();
 #endif
     }
 }
 
-void YouTubePlayer::_process(double) {
+void YouTubePlayer::_process(double p_delta) {
 #if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
+    if (created) {
+        playback_poll_accumulator += p_delta;
+        if (playback_poll_accumulator >= 0.25) {
+            playback_poll_accumulator = 0.0;
+            _poll_playback_status();
+        }
+    }
     if (created && is_inside_tree()) {
         const Rect2 current = get_global_rect();
         const Vector2 current_viewport_size = get_viewport()->get_visible_rect().size;
@@ -105,6 +152,7 @@ void YouTubePlayer::_process(double) {
                 && current.size.x > 0.0 && current.size.y > 0.0;
         if (current != last_rect || current_viewport_size != last_viewport_size
                 || effective_visible != last_applied_visible) {
+            if (last_applied_visible && !effective_visible) pause();
             last_rect = current;
             last_viewport_size = current_viewport_size;
             last_applied_visible = effective_visible;
@@ -161,7 +209,84 @@ Dictionary YouTubePlayer::get_diagnostics() const {
 #endif
 
     diagnostics["available"] = is_available();
+    diagnostics["player_ready"] = player_ready;
+    diagnostics["playback_state"] = playback_state;
+    diagnostics["current_time"] = playback_current_time;
+    diagnostics["duration"] = playback_duration;
     return diagnostics;
+}
+
+int YouTubePlayer::get_playback_state() const { return playback_state; }
+double YouTubePlayer::get_current_time() const { return playback_current_time; }
+double YouTubePlayer::get_duration() const { return playback_duration; }
+bool YouTubePlayer::is_player_ready() const { return player_ready; }
+
+void YouTubePlayer::_reset_playback_status() {
+    player_ready = false;
+    playback_state = -2;
+    playback_current_time = 0.0;
+    playback_duration = 0.0;
+    playback_poll_accumulator = 0.0;
+    playback_progress_accumulator = 0.0;
+    last_reported_error_code = 0;
+}
+
+void YouTubePlayer::_poll_playback_status() {
+    String snapshot;
+#ifdef ANDROID_ENABLED
+    snapshot = youtube_android_get_playback_snapshot(java_wrapper, web_view);
+#elif defined(IOS_ENABLED)
+    snapshot = youtube_ios_get_playback_snapshot(ios_web_view);
+#endif
+    if (snapshot.is_empty()) return;
+
+    // The platform bridge returns a compact, delimiter-separated snapshot:
+    // state|current|duration|volume|muted|error-code|ready|encoded-error-message
+    const PackedStringArray fields = snapshot.split("|", true);
+    if (fields.size() < 8) return;
+
+    const int next_state = fields[0].to_int();
+    const double next_current = MAX(0.0, fields[1].to_float());
+    const double next_duration = MAX(0.0, fields[2].to_float());
+    const int error_code = fields[5].to_int();
+    const bool ready = fields[6] == "1";
+
+    if (next_state != -2 && next_state != playback_state) {
+        playback_state = next_state;
+        emit_signal("playback_state_changed", playback_state);
+    }
+
+    if (ready && !player_ready) {
+        player_ready = true;
+        emit_signal("playback_ready", next_duration);
+    }
+
+    playback_current_time = next_current;
+    playback_duration = next_duration;
+    playback_progress_accumulator += 0.25;
+    if (player_ready && playback_progress_accumulator >= 0.5) {
+        playback_progress_accumulator = 0.0;
+        emit_signal("playback_progress", playback_current_time, playback_duration);
+    }
+
+    if (error_code != 0 && error_code != last_reported_error_code) {
+        last_reported_error_code = error_code;
+        String message = fields[7] == "-" ? String() : fields[7].uri_decode();
+        if (message.is_empty()) {
+            switch (error_code) {
+                case -3: message = "The embedded player blocked scripted playback. Tap Play inside the YouTube player."; break;
+                case -1: message = "The YouTube IFrame Player API failed to load."; break;
+                case 2: message = "YouTube rejected the video ID or player parameter."; break;
+                case 5: message = "The YouTube HTML5 player encountered an error."; break;
+                case 100: message = "The video is unavailable, deleted, or private."; break;
+                case 101:
+                case 150: message = "The video owner does not allow embedded playback."; break;
+                case 153: message = "YouTube did not receive the required embedded-player client identification."; break;
+                default: message = "YouTube playback failed with error code " + itos(error_code) + "."; break;
+            }
+        }
+        emit_signal("playback_error", error_code, message);
+    }
 }
 
 void YouTubePlayer::_debug(const String &p_message) {
@@ -196,6 +321,7 @@ void YouTubePlayer::load_video(const String &p_video_id) {
         return;
     }
     video_id = clean;
+    _reset_playback_status();
     emit_signal("video_requested", video_id);
 #ifdef ANDROID_ENABLED
     if (created) { Array args; args.push_back(video_id); _dispatch_to_ui("_android_load_video", args); }
@@ -251,6 +377,9 @@ void YouTubePlayer::unmute() {
 #endif
 }
 void YouTubePlayer::set_player_visible(bool p_visible) {
+    // Never leave audio playing after an application hides the embedded
+    // YouTube player. Callers can show it again and resume explicitly.
+    if (!p_visible && created) pause();
     requested_visible = p_visible;
 #ifdef ANDROID_ENABLED
     if (created && is_inside_tree()) {
@@ -301,8 +430,6 @@ void YouTubePlayer::_android_remove_view() {
 void YouTubePlayer::_android_pause_view() {
 #ifdef ANDROID_ENABLED
     if (web_view.get_type() == Variant::OBJECT) {
-        youtube_android_eval_javascript(java_wrapper, web_view,
-            "if(window.ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();");
         youtube_android_pause_webview(java_wrapper, web_view);
     }
 #endif

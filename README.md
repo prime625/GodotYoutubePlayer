@@ -40,3 +40,21 @@ These checks are deliberately separate: an Android `.so` can load successfully w
 - Android also needs `android/src/main/java/org/godotengine/godotyoutubeplayer/WebViewBridge.java` compiled into the host app using a custom Android build. Merely copying the `.gdextension` file and `.so` does not add that Java class to the APK.
 - The current Android `is_available()` check confirms that Godot's Android Java singletons exist; successful creation of the WebView bridge is confirmed by the `player_created` signal. A device test is still required for each target ABI/device.
 - The iOS backend is source/build-workflow support in this repository and is not marked as device-validated.
+
+## Playback status and lifecycle (Milestone 3)
+
+The native `YouTubePlayer` now reports the embedded YouTube player's runtime status on Android and iOS. It exposes:
+
+- `playback_ready(duration)` when the IFrame player reports that it is ready.
+- `playback_state_changed(state)` when the YouTube playback state changes. State values follow the IFrame API: `-1` unstarted, `0` ended, `1` playing, `2` paused, `3` buffering, and `5` cued.
+- `playback_progress(current_time, duration)` at approximately two updates per second while the player is ready.
+- `playback_error(code, message)` for IFrame API/player errors and IFrame API script-load failures.
+- `get_playback_state()`, `get_current_time()`, `get_duration()`, and `is_player_ready()` for polling the latest native snapshot.
+
+The Android source bridge receives snapshots through a narrowly scoped `@JavascriptInterface` callback. The iOS backend uses a `WKScriptMessageHandler`. Neither backend extracts or downloads YouTube media; status comes from the official embedded IFrame Player API. The demo connects these signals and updates its seek slider and playback status label.
+
+Lifecycle handling pauses playback when the app is backgrounded, when the native player Control leaves the scene tree, or when the native WebView is being hidden. The Android WebView is resumed and its geometry is re-applied when the app returns to the foreground. This avoids continuing audio with a hidden embedded player.
+
+The error signal reports the IFrame API error code and a readable explanation where available. Common IFrame API codes include invalid parameters/video IDs, HTML5 playback errors, unavailable videos, embedding restrictions, and missing embedded-player client identification. Duration may initially be `0` immediately after the ready event until YouTube has loaded the video's metadata; subsequent progress snapshots refresh it. Network-level WebView failures remain available in Android Logcat under the `GodotYouTubePlayer` tag.
+
+These changes have been reviewed in source but still require a fresh Android GitHub Actions build and physical-device validation. The iOS source also requires its macOS build workflow and device testing before iOS can be called production-ready.

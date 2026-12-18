@@ -34,6 +34,7 @@ func _ready() -> void:
 	%Pause.hide()
 	%Seek.hide()
 	%Volume.hide()
+	%PlaybackInfo.hide()
 	_refresh_native_diagnostics()
 	_load_preview()
 
@@ -64,6 +65,14 @@ func _create_native_player() -> void:
 		player.connect("player_error", _on_player_error)
 	if player.has_signal("debug_message"):
 		player.connect("debug_message", _on_player_debug_message)
+	if player.has_signal("playback_ready"):
+		player.connect("playback_ready", _on_playback_ready)
+	if player.has_signal("playback_state_changed"):
+		player.connect("playback_state_changed", _on_playback_state_changed)
+	if player.has_signal("playback_progress"):
+		player.connect("playback_progress", _on_playback_progress)
+	if player.has_signal("playback_error"):
+		player.connect("playback_error", _on_playback_error)
 
 
 func _load_preview() -> void:
@@ -116,6 +125,10 @@ func _play_video() -> void:
 	%Pause.show()
 	%Seek.show()
 	%Volume.show()
+	%PlaybackInfo.show()
+	%PlaybackInfo.text = "Waiting for YouTube player..."
+	%Seek.set_value_no_signal(0.0)
+	%Seek.max_value = 0.0
 	player.call("set_player_visible", true)
 	player.call("load_video", selected_video_id)
 	status.text = "Opening YouTube video..."
@@ -133,6 +146,7 @@ func _show_preview() -> void:
 	%Pause.hide()
 	%Seek.hide()
 	%Volume.hide()
+	%PlaybackInfo.hide()
 	status.text = "Thumbnail preview. Press Play Video to watch."
 
 
@@ -171,6 +185,47 @@ func _on_player_debug_message(message: String) -> void:
 	_refresh_native_diagnostics()
 
 
+func _on_playback_ready(duration: float) -> void:
+	%Seek.max_value = maxf(duration, 0.0)
+	%PlaybackInfo.text = "Ready · %s" % _format_time(duration)
+	status.text = "YouTube player is ready."
+	_refresh_native_diagnostics()
+
+
+func _on_playback_state_changed(state: int) -> void:
+	var state_name := "Unknown"
+	match state:
+		-1: state_name = "Unstarted"
+		0: state_name = "Ended"
+		1: state_name = "Playing"
+		2: state_name = "Paused"
+		3: state_name = "Buffering"
+		5: state_name = "Video cued"
+	%PlaybackInfo.text = state_name
+	if state == 0:
+		status.text = "Video playback ended."
+	elif state == 3:
+		status.text = "Buffering video..."
+
+
+func _on_playback_progress(current_time: float, duration: float) -> void:
+	if duration > 0.0:
+		%Seek.max_value = duration
+	%Seek.set_value_no_signal(minf(current_time, %Seek.max_value))
+	%PlaybackInfo.text = "%s / %s" % [_format_time(current_time), _format_time(duration)]
+
+
+func _on_playback_error(code: int, message: String) -> void:
+	status.text = "YouTube playback error %d: %s" % [code, message]
+	%PlaybackInfo.text = "Playback error · %d" % code
+	_refresh_native_diagnostics()
+
+
+func _format_time(seconds: float) -> String:
+	var safe_seconds := maxi(0, floori(seconds))
+	return "%02d:%02d" % [int(safe_seconds / 60), safe_seconds % 60]
+
+
 func _refresh_native_diagnostics() -> void:
 	var lines: PackedStringArray = PackedStringArray()
 	var extension_class_found := ClassDB.class_exists("YouTubePlayer")
@@ -205,6 +260,9 @@ func _refresh_native_diagnostics() -> void:
 		lines.append("WKWebView backend compiled: " + _check_text(bool(report.get("ios_webkit_backend_compiled", false))))
 
 	lines.append("Native WebView created: " + _check_text(bool(report.get("webview_created", false))))
+	lines.append("YouTube player ready: " + _check_text(bool(report.get("player_ready", false))))
+	if bool(report.get("player_ready", false)):
+		lines.append("Duration: " + _format_time(float(report.get("duration", 0.0))))
 	diagnostics_label.text = "\n".join(lines)
 
 
