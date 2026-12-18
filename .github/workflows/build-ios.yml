@@ -45,7 +45,8 @@ jobs:
         run: |
           mkdir -p package/addons/youtube_player/bin/ios
           cp bin/ios/libgodot_youtube_player.dylib package/addons/youtube_player/bin/ios/
-          cp addons/youtube_player/youtube_player.gdextension package/addons/youtube_player/
+          mkdir -p package/addons/youtube_player
+          cp -r addons/youtube_player/. package/addons/youtube_player/
           cp -r demo package/demo
           printf 'Source commit: %s\nPlatform: iOS device ARM64\nTarget: template_release\n' "$GITHUB_SHA" > package/addons/youtube_player/bin/ios/BUILD_INFO.txt
       - name: Upload iOS artifact

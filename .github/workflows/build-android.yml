@@ -99,7 +99,7 @@ jobs:
       - name: Add addon descriptor and demo
         run: |
           mkdir -p package/addons/youtube_player
-          cp addons/youtube_player/youtube_player.gdextension package/addons/youtube_player/
+          cp -r addons/youtube_player/. package/addons/youtube_player/
           cp -r demo package/demo
           # Source-only Java bridge: copied into the host app's custom Android
           # build template by the integrator. This is not compiled or packaged
