@@ -1,0 +1,126 @@
+name: Build GodotYouTubePlayer Android (All ABIs)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build ${{ matrix.gdext_arch }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scons_arch: arm64
+            gdext_arch: arm64
+          - scons_arch: arm32
+            gdext_arch: arm32
+          - scons_arch: x86_64
+            gdext_arch: x86_64
+          - scons_arch: x86_32
+            gdext_arch: x86
+    steps:
+      - name: Checkout extension
+        uses: actions/checkout@v4
+      - name: Checkout godot-cpp
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot-cpp
+          ref: 10.0.0-stable
+          path: godot-cpp
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install SCons
+        run: python -m pip install --upgrade scons
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android platform for Java source validation
+        run: sdkmanager "platforms;android-35"
+      - name: Compile source-only Android bridge and audio service
+        run: |
+          mkdir -p /tmp/gyp-java-classes
+          javac -source 8 -target 8 \
+            -cp "$ANDROID_HOME/platforms/android-35/android.jar" \
+            -d /tmp/gyp-java-classes \
+            $(find android/src/main/java -name '*.java' -print)
+      - name: Install Android NDK
+        run: |
+          sdkmanager "ndk;28.1.13356709"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+      - name: Clean native build outputs
+        run: |
+          # Never allow an object/library from an earlier source revision to
+          # participate in this build.
+          scons -c platform=android target=template_release arch=${{ matrix.scons_arch }} api_version=4.7 || true
+          rm -rf bin .sconsign.dblite .sconf_temp
+      - name: Build native library
+        run: scons platform=android target=template_release arch=${{ matrix.scons_arch }} api_version=4.7
+      - name: Verify native library has no unresolved project symbols
+        shell: bash
+        run: |
+          NM="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          LIB="bin/android/libgodot_youtube_player.so"
+          if [ ! -f "$LIB" ]; then
+            echo "ERROR: Expected native library was not produced: $LIB"
+            exit 1
+          fi
+          echo "Checking unresolved project backend references in $LIB"
+          if "$NM" -D --undefined-only "$LIB" | c++filt | grep -E 'godot::(youtube_android_[[:alnum:]_]*|NativeAudioPlayer::)[^ ]*\('; then
+            echo "ERROR: Native library references an unimplemented project backend function."
+            exit 1
+          fi
+          echo "Native project symbols are internally resolved."
+      - name: Stage ABI library
+        run: |
+          mkdir -p "package/addons/youtube_player/bin/android/${{ matrix.gdext_arch }}"
+          cp bin/android/libgodot_youtube_player.so "package/addons/youtube_player/bin/android/${{ matrix.gdext_arch }}/"
+          printf 'Source commit: %s\nABI: %s\nBuilt from clean SCons outputs.\n' "$GITHUB_SHA" "${{ matrix.gdext_arch }}" > "package/addons/youtube_player/bin/android/${{ matrix.gdext_arch }}/BUILD_INFO.txt"
+      - name: Upload ABI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-player-${{ matrix.gdext_arch }}
+          path: package/
+          if-no-files-found: error
+  package:
+    name: Package Android addon
+    needs: build-android
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: youtube-player-*
+          path: package
+          merge-multiple: true
+      - name: Add addon descriptor and demo
+        run: |
+          mkdir -p package/addons/youtube_player
+          cp -r addons/youtube_player/. package/addons/youtube_player/
+          cp -r demo package/demo
+          # Source-only Java bridge: copied into the host app's custom Android
+          # build template by the integrator. This is not compiled or packaged
+          # as an AAR.
+          mkdir -p package/android
+          cp -r android/src package/android/
+          cp -r android/manifest package/android/
+          cp android/AUDIO_PLAYER_SETUP.md package/android/
+          mkdir -p package/demo/addons
+          cp -r package/addons/youtube_player package/demo/addons/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodotYouTubePlayer-Android
+          path: package/
+          if-no-files-found: error
